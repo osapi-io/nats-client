@@ -260,7 +260,7 @@ has one year. Change the second year in the first change of each new year.
 ## Tests
 
 ```bash
-just test           # Run all tests (lint + unit + coverage)
+just test           # Run all tests (lint + unit + coverage + markdown format)
 just go-unit       # Run unit tests only
 just go-unit-cov   # Generate coverage report
 go test -run TestName -v ./pkg/client/...  # Run a single test
