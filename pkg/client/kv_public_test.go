@@ -442,6 +442,23 @@ func (s *KVPublicTestSuite) keyWatcher(
 	return w
 }
 
+// endedContext is a context whose Err reports that it ended while its Done
+// channel never closes. It is the moment after nats.go closes the updates
+// channel at the end of ctx, before readKeys can see Done.
+type endedContext struct {
+	context.Context
+}
+
+// Done returns nil, a channel that never closes.
+func (endedContext) Done() <-chan struct{} {
+	return nil
+}
+
+// Err returns context.Canceled.
+func (endedContext) Err() error {
+	return context.Canceled
+}
+
 func (s *KVPublicTestSuite) TestKVKeys() {
 	tests := []struct {
 		name         string
@@ -522,10 +539,9 @@ func (s *KVPublicTestSuite) TestKVKeys() {
 		{
 			name: "when ctx ends and the watch closes its channel returns the error of ctx",
 			ctx: func() context.Context {
-				ctx, cancel := context.WithCancel(s.ctx)
-				cancel()
-
-				return ctx
+				// Done stays open, so the closed channel is the only case
+				// that select can take.
+				return endedContext{s.ctx}
 			},
 			setup: func() {
 				s.kv.EXPECT().
