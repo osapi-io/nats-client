@@ -66,14 +66,21 @@ func (s *ObjectStorePublicTestSuite) TestObjectStoreCreateOrUpdate() {
 	cfg := jetstream.ObjectStoreConfig{Bucket: "b"}
 
 	tests := []struct {
-		name    string
-		setup   func()
-		wantErr string
+		name         string
+		setup        func()
+		validateFunc func(error)
 	}{
 		{
 			name: "when the bucket is made keeps its handle",
 			setup: func() {
 				s.js.EXPECT().CreateOrUpdateObjectStore(gomock.Any(), cfg).Return(s.store, nil)
+			},
+			validateFunc: func(err error) {
+				s.Require().NoError(err)
+
+				// The next call uses the handle, and does not ask the server.
+				s.store.EXPECT().Delete(gomock.Any(), "o").Return(nil)
+				s.NoError(s.client.ObjectDelete(s.ctx, "b", "o"))
 			},
 		},
 		{
@@ -84,6 +91,13 @@ func (s *ObjectStorePublicTestSuite) TestObjectStoreCreateOrUpdate() {
 					Return(nil, errStorageType)
 				s.js.EXPECT().ObjectStore(gomock.Any(), "b").Return(s.store, nil)
 			},
+			validateFunc: func(err error) {
+				s.Require().NoError(err)
+
+				// The next call uses the handle, and does not ask the server.
+				s.store.EXPECT().Delete(gomock.Any(), "o").Return(nil)
+				s.NoError(s.client.ObjectDelete(s.ctx, "b", "o"))
+			},
 		},
 		{
 			name: "when the bucket that is kept cannot be read returns the error",
@@ -93,14 +107,18 @@ func (s *ObjectStorePublicTestSuite) TestObjectStoreCreateOrUpdate() {
 					Return(nil, errStorageType)
 				s.js.EXPECT().ObjectStore(gomock.Any(), "b").Return(nil, errBoom)
 			},
-			wantErr: "failed to create/update Object Store bucket b: boom",
+			validateFunc: func(err error) {
+				s.EqualError(err, "failed to create/update Object Store bucket b: boom")
+			},
 		},
 		{
 			name: "when the server refuses returns the error",
 			setup: func() {
 				s.js.EXPECT().CreateOrUpdateObjectStore(gomock.Any(), cfg).Return(nil, errBoom)
 			},
-			wantErr: "failed to create/update Object Store bucket b: boom",
+			validateFunc: func(err error) {
+				s.EqualError(err, "failed to create/update Object Store bucket b: boom")
+			},
 		},
 	}
 
@@ -108,16 +126,7 @@ func (s *ObjectStorePublicTestSuite) TestObjectStoreCreateOrUpdate() {
 		s.Run(tc.name, func() {
 			tc.setup()
 
-			err := s.client.ObjectStoreCreateOrUpdate(s.ctx, cfg)
-			if tc.wantErr != "" {
-				s.EqualError(err, tc.wantErr)
-				return
-			}
-			s.Require().NoError(err)
-
-			// The next call uses the handle, and does not ask the server.
-			s.store.EXPECT().Delete(gomock.Any(), "o").Return(nil)
-			s.NoError(s.client.ObjectDelete(s.ctx, "b", "o"))
+			tc.validateFunc(s.client.ObjectStoreCreateOrUpdate(s.ctx, cfg))
 		})
 	}
 }

@@ -74,14 +74,22 @@ func (s *KVPublicTestSuite) TestKVCreateOrUpdate() {
 	cfg := jetstream.KeyValueConfig{Bucket: "b"}
 
 	tests := []struct {
-		name    string
-		setup   func()
-		wantErr string
+		name         string
+		setup        func()
+		validateFunc func(error)
 	}{
 		{
 			name: "when the bucket is made keeps its handle",
 			setup: func() {
 				s.js.EXPECT().CreateOrUpdateKeyValue(gomock.Any(), cfg).Return(s.kv, nil)
+			},
+			validateFunc: func(err error) {
+				s.Require().NoError(err)
+
+				// The next call uses the handle, and does not ask the server.
+				s.kv.EXPECT().Put(gomock.Any(), "k", []byte("v")).Return(uint64(1), nil)
+				_, err = s.client.KVPut(s.ctx, "b", "k", []byte("v"))
+				s.NoError(err)
 			},
 		},
 		{
@@ -90,6 +98,14 @@ func (s *KVPublicTestSuite) TestKVCreateOrUpdate() {
 				s.js.EXPECT().CreateOrUpdateKeyValue(gomock.Any(), cfg).Return(nil, errStorageType)
 				s.js.EXPECT().KeyValue(gomock.Any(), "b").Return(s.kv, nil)
 			},
+			validateFunc: func(err error) {
+				s.Require().NoError(err)
+
+				// The next call uses the handle, and does not ask the server.
+				s.kv.EXPECT().Put(gomock.Any(), "k", []byte("v")).Return(uint64(1), nil)
+				_, err = s.client.KVPut(s.ctx, "b", "k", []byte("v"))
+				s.NoError(err)
+			},
 		},
 		{
 			name: "when the bucket that is kept cannot be read returns the error",
@@ -97,14 +113,18 @@ func (s *KVPublicTestSuite) TestKVCreateOrUpdate() {
 				s.js.EXPECT().CreateOrUpdateKeyValue(gomock.Any(), cfg).Return(nil, errStorageType)
 				s.js.EXPECT().KeyValue(gomock.Any(), "b").Return(nil, errBoom)
 			},
-			wantErr: "failed to create/update KV bucket b: boom",
+			validateFunc: func(err error) {
+				s.EqualError(err, "failed to create/update KV bucket b: boom")
+			},
 		},
 		{
 			name: "when the server refuses returns the error",
 			setup: func() {
 				s.js.EXPECT().CreateOrUpdateKeyValue(gomock.Any(), cfg).Return(nil, errBoom)
 			},
-			wantErr: "failed to create/update KV bucket b: boom",
+			validateFunc: func(err error) {
+				s.EqualError(err, "failed to create/update KV bucket b: boom")
+			},
 		},
 	}
 
@@ -112,17 +132,7 @@ func (s *KVPublicTestSuite) TestKVCreateOrUpdate() {
 		s.Run(tc.name, func() {
 			tc.setup()
 
-			err := s.client.KVCreateOrUpdate(s.ctx, cfg)
-			if tc.wantErr != "" {
-				s.EqualError(err, tc.wantErr)
-				return
-			}
-			s.Require().NoError(err)
-
-			// The next call uses the handle, and does not ask the server.
-			s.kv.EXPECT().Put(gomock.Any(), "k", []byte("v")).Return(uint64(1), nil)
-			_, err = s.client.KVPut(s.ctx, "b", "k", []byte("v"))
-			s.NoError(err)
+			tc.validateFunc(s.client.KVCreateOrUpdate(s.ctx, cfg))
 		})
 	}
 }

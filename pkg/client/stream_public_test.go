@@ -342,27 +342,50 @@ func (s *StreamPublicTestSuite) TestStreamGetMsg() {
 }
 
 func (s *StreamPublicTestSuite) TestStreamPurgeSubject() {
-	s.Run("purges the messages of the subject", func() {
-		s.open()
-		s.stream.EXPECT().Purge(gomock.Any(), gomock.Any()).Return(nil)
+	tests := []struct {
+		name         string
+		setup        func()
+		validateFunc func(error)
+	}{
+		{
+			name: "purges the messages of the subject",
+			setup: func() {
+				s.open()
+				s.stream.EXPECT().Purge(gomock.Any(), gomock.Any()).Return(nil)
+			},
+			validateFunc: func(err error) {
+				s.NoError(err)
+			},
+		},
+		{
+			name: "when the purge fails returns the error with the subject",
+			setup: func() {
+				s.open()
+				s.stream.EXPECT().Purge(gomock.Any(), gomock.Any()).Return(errBoom)
+			},
+			validateFunc: func(err error) {
+				s.ErrorIs(err, errBoom)
+				s.ErrorContains(err, "failed to purge $KV.jobs.jobs.1 from stream S")
+			},
+		},
+		{
+			name: "when the stream is not there returns the error",
+			setup: func() {
+				s.js.EXPECT().Stream(gomock.Any(), "S").Return(nil, errBoom)
+			},
+			validateFunc: func(err error) {
+				s.ErrorIs(err, errBoom)
+			},
+		},
+	}
 
-		s.NoError(s.client.StreamPurgeSubject(s.ctx, "S", "$KV.jobs.jobs.1"))
-	})
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			tc.setup()
 
-	s.Run("when the purge fails returns the error with the subject", func() {
-		s.open()
-		s.stream.EXPECT().Purge(gomock.Any(), gomock.Any()).Return(errBoom)
-
-		err := s.client.StreamPurgeSubject(s.ctx, "S", "$KV.jobs.jobs.1")
-		s.ErrorIs(err, errBoom)
-		s.ErrorContains(err, "failed to purge $KV.jobs.jobs.1 from stream S")
-	})
-
-	s.Run("when the stream is not there returns the error", func() {
-		s.js.EXPECT().Stream(gomock.Any(), "S").Return(nil, errBoom)
-
-		s.ErrorIs(s.client.StreamPurgeSubject(s.ctx, "S", "$KV.jobs.jobs.1"), errBoom)
-	})
+			tc.validateFunc(s.client.StreamPurgeSubject(s.ctx, "S", "$KV.jobs.jobs.1"))
+		})
+	}
 }
 
 // batch returns a batch of msgs that ends with err.
