@@ -37,9 +37,10 @@ if err := c.Connect(ctx); err != nil {
 
 ## Authentication
 
-| Type              | Description                             | Constant       |
-| ----------------- | --------------------------------------- | -------------- |
-| No auth           | Connect without authentication          | `NoAuth`       |
-| Username/password | Username and password                   | `UserPassAuth` |
-| NKey              | An Ed25519 public and private key pair  | `NKeyAuth`     |
-| Credentials       | A user JWT and an NKey seed in one file | `CredsAuth`    |
+| Type              | Description                                         | Constant       |
+| ----------------- | --------------------------------------------------- | -------------- |
+| No auth           | Connect without authentication                      | `NoAuth`       |
+| Username/password | Username and password                               | `UserPassAuth` |
+| NKey              | An Ed25519 public and private key pair              | `NKeyAuth`     |
+| Credentials       | A user JWT and an NKey seed, in a file or in memory | `CredsAuth`    |
+| Token             | A token, such as one that an auth callout checks    | `TokenAuth`    |

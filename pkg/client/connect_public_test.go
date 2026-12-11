@@ -44,6 +44,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"github.com/nats-io/nkeys"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
@@ -108,10 +109,32 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 	// logs is what the client of the handler rows logs.
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	// debugLogs is what the client of the auth rows logs, at each level, so
+	// that a row can check that no secret is in a log field.
+	var debugLogs bytes.Buffer
+	debugLogger := slog.New(
+		slog.NewTextHandler(&debugLogs, &slog.HandlerOptions{Level: slog.LevelDebug}),
+	)
+	captureDebug := func(cancel context.CancelFunc, got *nats.Options) {
+		debugLogs.Reset()
+		capture(cancel, got)
+	}
+	// creds is the content of a credentials file of user. The server checks
+	// the JWT, not the client, so it is only the shape of one.
+	user, _ := nkeys.CreateUser()
+	seed, _ := user.Seed()
+	userJWT := "eyJhbGciOiJlZDI1NTE5LW5rZXkifQ.eyJzdWIiOiJVQUxJQ0UifQ.c2lnbmF0dXJl"
+	creds := []byte(fmt.Sprintf(
+		"-----BEGIN NATS USER JWT-----\n%s\n------END NATS USER JWT------\n\n"+
+			"-----BEGIN USER NKEY SEED-----\n%s\n------END USER NKEY SEED------\n",
+		userJWT, seed,
+	))
 	// reconnectSrv and reconnectLogs are the server and the logs of the
 	// reconnect row.
 	var reconnectSrv *server.Server
 	var reconnectLogs syncBuffer
+	// tokenPort is the port of the server of the token row.
+	var tokenPort int
 
 	tests := []struct {
 		name     string
@@ -294,6 +317,59 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			validateFunc: func(_ *client.Client, err error, _ nats.Options) {
 				s.Error(err)
 				s.Contains(err.Error(), "failed to read creds file")
+			},
+		},
+		{
+			name: "CredsAuth with Creds sends the JWT and signs with the seed, and logs neither",
+			opts: &client.Options{
+				Host: "localhost",
+				Port: 4222,
+				Auth: client.AuthOptions{AuthType: client.CredsAuth, Creds: creds},
+			},
+			logger:    debugLogger,
+			mockSetup: captureDebug,
+			validateFunc: func(_ *client.Client, err error, got nats.Options) {
+				s.Require().NoError(err)
+				jwt, err := got.UserJWT()
+				s.Require().NoError(err)
+				s.Equal(userJWT, jwt)
+				sig, err := got.SignatureCB([]byte("nonce"))
+				s.Require().NoError(err)
+				s.NoError(user.Verify([]byte("nonce"), sig))
+				s.Contains(debugLogs.String(), "auth_type=creds")
+				s.NotContains(debugLogs.String(), userJWT)
+				s.NotContains(debugLogs.String(), string(seed))
+			},
+		},
+		{
+			name: "CredsAuth with Creds and CredsFile is refused",
+			opts: &client.Options{
+				Host: "localhost",
+				Port: 4222,
+				Auth: client.AuthOptions{
+					AuthType:  client.CredsAuth,
+					Creds:     creds,
+					CredsFile: "/etc/nats/user.creds",
+				},
+			},
+			validateFunc: func(_ *client.Client, err error, _ nats.Options) {
+				s.EqualError(err, "give CredsFile or Creds, not both")
+			},
+		},
+		{
+			name: "TokenAuth sends the token, and does not log it",
+			opts: &client.Options{
+				Host: "localhost",
+				Port: 4222,
+				Auth: client.AuthOptions{AuthType: client.TokenAuth, Token: "s3cr3t-token"},
+			},
+			logger:    debugLogger,
+			mockSetup: captureDebug,
+			validateFunc: func(_ *client.Client, err error, got nats.Options) {
+				s.Require().NoError(err)
+				s.Equal("s3cr3t-token", got.Token)
+				s.Contains(debugLogs.String(), "auth_type=token")
+				s.NotContains(debugLogs.String(), "s3cr3t-token")
 			},
 		},
 		{
@@ -855,6 +931,34 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 
 				s.Empty(unexpected)
 				s.NotEmpty(c.ConnectedURL())
+			},
+		},
+		{
+			name: "on a server that wants a token, TokenAuth connects and NoAuth is refused",
+			client: func() *client.Client {
+				srv := startServer(s.T(), &server.Options{
+					Host:          "127.0.0.1",
+					Port:          -1,
+					Authorization: "s3cr3t-token",
+				})
+				tokenPort = srv.Addr().(*net.TCPAddr).Port
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host: "127.0.0.1",
+					Port: tokenPort,
+					Auth: client.AuthOptions{AuthType: client.TokenAuth, Token: "s3cr3t-token"},
+				})
+				s.T().Cleanup(c.Close)
+
+				return c
+			},
+			validateFunc: func(_ *client.Client, err error, _ nats.Options) {
+				s.Require().NoError(err)
+
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host: "127.0.0.1",
+					Port: tokenPort,
+				})
+				s.ErrorIs(c.Connect(context.Background()), nats.ErrAuthorization)
 			},
 		},
 		{
