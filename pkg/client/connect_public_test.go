@@ -1051,9 +1051,6 @@ func (s *ConnectPublicTestSuite) TestGetJetStream() {
 	}
 }
 
-// connectWith connects a client of opts and logger, and returns the URL and the
-// nats.Options that Connect gave to NATS.
-
 // expectClose expects one Close of the mock connection, which closes
 // s.closedConn.
 func (s *ConnectPublicTestSuite) expectClose() {
