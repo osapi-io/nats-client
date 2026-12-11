@@ -164,6 +164,13 @@ func (c *Client) authOptions() ([]nats.Option, error) {
 			}),
 		}, nil
 	case CredsAuth:
+		if len(c.opts.Auth.Creds) > 0 {
+			if c.opts.Auth.CredsFile != "" {
+				return nil, errors.New("give CredsFile or Creds, not both")
+			}
+
+			return []nats.Option{nats.UserCredentialBytes(c.opts.Auth.Creds)}, nil
+		}
 		// nats.UserCredentials reads the file on each connect, so a missing
 		// file is reported here rather than as a failed handshake.
 		if _, err := os.Stat(c.opts.Auth.CredsFile); err != nil {
@@ -171,6 +178,8 @@ func (c *Client) authOptions() ([]nats.Option, error) {
 		}
 
 		return []nats.Option{nats.UserCredentials(c.opts.Auth.CredsFile)}, nil
+	case TokenAuth:
+		return []nats.Option{nats.Token(c.opts.Auth.Token)}, nil
 	default:
 		return nil, fmt.Errorf("unsupported authentication method")
 	}
@@ -358,6 +367,8 @@ func (c *Client) getAuthTypeName() string {
 		return "nkey"
 	case CredsAuth:
 		return "creds"
+	case TokenAuth:
+		return "token"
 	default:
 		return "unknown"
 	}

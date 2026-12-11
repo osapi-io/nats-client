@@ -27,7 +27,7 @@
 
 <p align="center">
 One client and one constructor give connection management, JetStream, KV
-buckets and consumers. The client has four authentication types. Its
+buckets and consumers. The client has five authentication types. Its
 create-or-update helpers make the setup idempotent.
 </p>
 
@@ -62,6 +62,7 @@ Each example is a standalone Go program. You can read it and run it.
 | [auth-user-pass-stream](examples/auth-user-pass-stream/main.go) | Stream with username and password authentication       |
 | [auth-nkeys-stream](examples/auth-nkeys-stream/main.go)         | Stream with NKey authentication                        |
 | [auth-creds-stream](examples/auth-creds-stream/main.go)         | Stream with a credentials file (JWT)                   |
+| [auth-token-stream](examples/auth-token-stream/main.go)         | Stream with token authentication                       |
 | [workqueue-stream](examples/workqueue-stream/main.go)           | Work queue with one durable consumer for each priority |
 
 ## 📚 Documentation

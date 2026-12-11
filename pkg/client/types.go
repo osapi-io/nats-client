@@ -47,6 +47,9 @@ const (
 	// JWT signed by an account, and the user's NKEY seed. It is how a client
 	// joins a NATS server running in operator (decentralized JWT) mode.
 	CredsAuth
+	// TokenAuth represents authentication with a token, such as one that the
+	// auth callout of the server checks.
+	TokenAuth
 )
 
 // Options holds the configuration for connecting to a NATS server,
@@ -104,7 +107,7 @@ const DefaultReconnectWait = 2 * time.Second
 // AuthOptions holds authentication-related settings for connecting to NATS.
 type AuthOptions struct {
 	// AuthType specifies the authentication method to use (NoAuth, UserPassAuth,
-	// NKeyAuth, or CredsAuth).
+	// NKeyAuth, CredsAuth, or TokenAuth).
 	AuthType AuthType
 	// Username is required for UserPassAuth and represents the NATS username.
 	Username string
@@ -113,9 +116,15 @@ type AuthOptions struct {
 	// NKeyFile is required for NKeyAuth and specifies the path to the NKEY private seed file.
 	// This file should contain an Ed25519 private key (starting with "S").
 	NKeyFile string
-	// CredsFile is required for CredsAuth and specifies the path to a NATS
-	// credentials file, such as one `nsc generate creds` writes.
+	// CredsFile is, for CredsAuth, the path to a NATS credentials file, such
+	// as one `nsc generate creds` writes. CredsAuth needs CredsFile or Creds.
 	CredsFile string
+	// Creds is, for CredsAuth, the content of a credentials file, for creds
+	// that are not in a file. The client reads it at each connect, so keep it
+	// while the client is connected.
+	Creds []byte
+	// Token is required for TokenAuth.
+	Token string
 }
 
 // Client provides an implementation for interacting with an embedded NATS server.

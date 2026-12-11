@@ -76,6 +76,11 @@ func (s *ConnectTestSuite) TestGetAuthTypeName() {
 			expected: "creds",
 		},
 		{
+			name:     "token auth returns token",
+			authType: TokenAuth,
+			expected: "token",
+		},
+		{
 			name:     "unknown auth type returns unknown",
 			authType: AuthType(99),
 			expected: "unknown",

@@ -55,6 +55,28 @@ c := client.New(logger, &client.Options{
     },
 })
 
+// Credentials in memory, for creds that are not in a file
+c := client.New(logger, &client.Options{
+    Host: "localhost",
+    Port: 4222,
+    Name: "my-app",
+    Auth: client.AuthOptions{
+        AuthType: client.CredsAuth,
+        Creds:    creds,
+    },
+})
+
+// Token authentication, such as for a server whose auth callout checks it
+c := client.New(logger, &client.Options{
+    Host: "localhost",
+    Port: 4222,
+    Name: "my-app",
+    Auth: client.AuthOptions{
+        AuthType: client.TokenAuth,
+        Token:    token,
+    },
+})
+
 // TLS, with any of the modes above: the roots to trust, and a client
 // certificate when the server asks for one
 c := client.New(logger, &client.Options{
@@ -93,7 +115,8 @@ c := client.New(logger, &client.Options{
 The client logs each drop, each reconnect, the close of the connection and each
 error that the server sends, such as a permissions violation, with its logger. A
 credentials file is read again at each reconnect. Thus a renewed file is used at
-the next reconnect.
+the next reconnect. `Creds` in memory is read at each reconnect too, so keep it
+while the client is connected.
 
 Leave `RetryFirstConnect` off for a command that runs one time. Then `Connect`
 returns the error of the first try, such as a wrong address or a refused
@@ -117,6 +140,9 @@ credential, and does not wait.
   forgotten, so the next call asks the server again. A call that finishes after
   a `Close` and the next `Connect` keeps no handle of the old connection.
 - `Connect` clears the seed bytes of the nkey file after it parses them.
+- `CredsAuth` needs `CredsFile` or `Creds`. `Connect` refuses the two together.
+- The logs of the client name the auth type. They do not have the password, the
+  token or the credentials.
 - The deadline of the ctx that `Connect` gets is the dial timeout of each
   server. A ctx that ended before the dial, or while it ran, ends `Connect` at
   once with the error of the ctx, and leaves no connection. A connection that
