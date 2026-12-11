@@ -215,6 +215,34 @@ func (s *TelemetryPublicTestSuite) TestCalls() {
 			},
 		},
 		{
+			name: "a consumer lookup and delete name their stream and consumer",
+			validateFunc: func() {
+				consumer := mocks.NewMockConsumer(s.ctrl)
+				consumer.EXPECT().CachedInfo().Return(&jetstream.ConsumerInfo{})
+				s.js.EXPECT().Consumer(gomock.Any(), "JOBS", "agent").Return(consumer, nil)
+				s.js.EXPECT().DeleteConsumer(gomock.Any(), "JOBS", "agent").Return(nil)
+
+				ctx, req := s.request()
+				_, err := s.client.ConsumerInfo(ctx, "JOBS", "agent")
+				s.Require().NoError(err)
+				s.Require().NoError(s.client.ConsumerDelete(ctx, "JOBS", "agent"))
+				req.End()
+
+				ended := s.spans.Ended()
+				s.Require().Len(ended, 3)
+				for i, op := range []string{"stream.consumer.info", "stream.consumer.delete"} {
+					s.Equal(op, ended[i].Name())
+					s.Equal(map[string]string{
+						"db.system.name":     "nats",
+						"db.operation.name":  op,
+						"db.namespace":       "JOBS",
+						"nats.consumer.name": "agent",
+					}, attrs(ended[i].Attributes()))
+				}
+				s.Len(s.points(), 2)
+			},
+		},
+		{
 			name: "with no provider uses the global ones",
 			validateFunc: func() {
 				previous := otel.GetTracerProvider()
@@ -280,6 +308,10 @@ func (s *TelemetryPublicTestSuite) TestErrors() {
 		{
 			name: "a message that is not there is the answer of a read",
 			err:  jetstream.ErrMsgNotFound,
+		},
+		{
+			name: "a consumer that is not there is the answer of a read",
+			err:  jetstream.ErrConsumerNotFound,
 		},
 		{
 			name: "a key that exists is the answer of a create",

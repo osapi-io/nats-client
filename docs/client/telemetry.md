@@ -32,7 +32,8 @@ traces of the requests.
 
 Each span has `db.system.name` (`nats`), `db.operation.name`, and `db.namespace`
 (the bucket or the stream). A span can also have `nats.kv.key`,
-`nats.object.name`, or `messaging.destination.name` (the subject).
+`nats.object.name`, `nats.consumer.name`, or `messaging.destination.name` (the
+subject).
 
 `Publish` and `PublishCore` put the trace context of their span in the headers
 of the message. `Subscribe` and `Consume` continue that trace. Thus the span of
@@ -58,12 +59,13 @@ limit, and a subject can name a host.
 
 ## What is not a failure
 
-A key, an object or a message that is not there is the answer of a read. A key
-that exists, or a revision that is not the last one, is the answer of `KVCreate`
-or `KVUpdate`: it is the compare that the caller asked for. Thus
+A key, an object, a message or a consumer that is not there is the answer of a
+read. A key that exists, or a revision that is not the last one, is the answer
+of `KVCreate` or `KVUpdate`: it is the compare that the caller asked for. Thus
 `jetstream.ErrKeyNotFound`, `jetstream.ErrObjectNotFound`,
-`jetstream.ErrMsgNotFound` and `jetstream.ErrKeyExists` do not mark the span as
-an error, and do not add `error.type`. The caller gets the error.
+`jetstream.ErrMsgNotFound`, `jetstream.ErrConsumerNotFound` and
+`jetstream.ErrKeyExists` do not mark the span as an error, and do not add
+`error.type`. The caller gets the error.
 
 ## When the meter provider fails
 

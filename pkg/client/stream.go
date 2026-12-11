@@ -139,6 +139,63 @@ func (c *Client) ConsumerCreateOrUpdate(
 		})
 }
 
+// ConsumerInfo returns the configuration and the state of the consumer name
+// on stream, such as its deliver policy. It asks the server each time. A
+// consumer that is not there is jetstream.ErrConsumerNotFound.
+func (c *Client) ConsumerInfo(
+	ctx context.Context,
+	stream string,
+	name string,
+) (*jetstream.ConsumerInfo, error) {
+	return observe(ctx, c.tel,
+		newOp("stream.consumer.info", stream, attribute.String("nats.consumer.name", name)),
+		func(ctx context.Context) (*jetstream.ConsumerInfo, error) {
+			js, err := c.JetStream()
+			if err != nil {
+				return nil, err
+			}
+			consumer, err := js.Consumer(ctx, stream, name)
+			if err != nil {
+				return nil, fmt.Errorf(
+					"failed to get consumer %s of stream %s: %w",
+					name,
+					stream,
+					err,
+				)
+			}
+
+			return consumer.CachedInfo(), nil
+		})
+}
+
+// ConsumerDelete deletes the consumer name from stream, such as a durable
+// consumer whose deliver policy NATS cannot change. A consumer that is not
+// there is jetstream.ErrConsumerNotFound.
+func (c *Client) ConsumerDelete(
+	ctx context.Context,
+	stream string,
+	name string,
+) error {
+	return observeErr(ctx, c.tel,
+		newOp("stream.consumer.delete", stream, attribute.String("nats.consumer.name", name)),
+		func(ctx context.Context) error {
+			js, err := c.JetStream()
+			if err != nil {
+				return err
+			}
+			if err := js.DeleteConsumer(ctx, stream, name); err != nil {
+				return fmt.Errorf(
+					"failed to delete consumer %s of stream %s: %w",
+					name,
+					stream,
+					err,
+				)
+			}
+
+			return nil
+		})
+}
+
 // stream returns the handle of the stream name, from the server the first
 // time.
 func (c *Client) stream(

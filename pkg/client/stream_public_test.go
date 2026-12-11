@@ -217,6 +217,129 @@ func (s *StreamPublicTestSuite) TestConsumerCreateOrUpdate() {
 	}
 }
 
+func (s *StreamPublicTestSuite) TestConsumerInfo() {
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "returns the info of the consumer",
+			validateFunc: func() {
+				info := &jetstream.ConsumerInfo{
+					Name:   "c",
+					Config: jetstream.ConsumerConfig{DeliverPolicy: jetstream.DeliverNewPolicy},
+				}
+				consumer := mocks.NewMockConsumer(s.ctrl)
+				consumer.EXPECT().CachedInfo().Return(info)
+				s.js.EXPECT().Consumer(gomock.Any(), "S", "c").Return(consumer, nil)
+
+				got, err := s.client.ConsumerInfo(s.ctx, "S", "c")
+				s.NoError(err)
+				s.Equal(info, got)
+			},
+		},
+		{
+			name: "when the consumer is not there returns ErrConsumerNotFound",
+			validateFunc: func() {
+				s.js.EXPECT().
+					Consumer(gomock.Any(), "S", "c").
+					Return(nil, jetstream.ErrConsumerNotFound)
+
+				_, err := s.client.ConsumerInfo(s.ctx, "S", "c")
+				s.ErrorIs(err, jetstream.ErrConsumerNotFound)
+				s.ErrorContains(err, "failed to get consumer c of stream S")
+			},
+		},
+		{
+			name: "when the client is not connected returns ErrNotConnected",
+			validateFunc: func() {
+				client.SetJetStream(s.client, nil)
+
+				_, err := s.client.ConsumerInfo(s.ctx, "S", "c")
+				s.ErrorIs(err, client.ErrNotConnected)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
+func (s *StreamPublicTestSuite) TestConsumerDelete() {
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "deletes the consumer",
+			validateFunc: func() {
+				s.js.EXPECT().DeleteConsumer(gomock.Any(), "S", "c").Return(nil)
+
+				s.NoError(s.client.ConsumerDelete(s.ctx, "S", "c"))
+			},
+		},
+		{
+			name: "when the consumer is not there returns ErrConsumerNotFound",
+			validateFunc: func() {
+				s.js.EXPECT().
+					DeleteConsumer(gomock.Any(), "S", "c").
+					Return(jetstream.ErrConsumerNotFound)
+
+				err := s.client.ConsumerDelete(s.ctx, "S", "c")
+				s.ErrorIs(err, jetstream.ErrConsumerNotFound)
+				s.ErrorContains(err, "failed to delete consumer c of stream S")
+			},
+		},
+		{
+			name: "when the client is not connected returns ErrNotConnected",
+			validateFunc: func() {
+				client.SetJetStream(s.client, nil)
+
+				s.ErrorIs(s.client.ConsumerDelete(s.ctx, "S", "c"), client.ErrNotConnected)
+			},
+		},
+		{
+			name: "on a server, a deleted consumer can be made again with a new deliver policy",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.Require().NoError(c.StreamCreateOrUpdate(s.ctx, jetstream.StreamConfig{
+					Name:     "JOBS",
+					Subjects: []string{"jobs.>"},
+					Storage:  jetstream.MemoryStorage,
+				}))
+				s.Require().NoError(c.ConsumerCreateOrUpdate(
+					s.ctx,
+					"JOBS",
+					jetstream.ConsumerConfig{
+						Durable:       "agent",
+						DeliverPolicy: jetstream.DeliverAllPolicy,
+					},
+				))
+				next := jetstream.ConsumerConfig{
+					Durable:       "agent",
+					DeliverPolicy: jetstream.DeliverNewPolicy,
+				}
+				s.Require().Error(c.ConsumerCreateOrUpdate(s.ctx, "JOBS", next))
+
+				s.Require().NoError(c.ConsumerDelete(s.ctx, "JOBS", "agent"))
+				_, err := c.ConsumerInfo(s.ctx, "JOBS", "agent")
+				s.ErrorIs(err, jetstream.ErrConsumerNotFound)
+				s.ErrorIs(c.ConsumerDelete(s.ctx, "JOBS", "agent"), jetstream.ErrConsumerNotFound)
+
+				s.Require().NoError(c.ConsumerCreateOrUpdate(s.ctx, "JOBS", next))
+				info, err := c.ConsumerInfo(s.ctx, "JOBS", "agent")
+				s.Require().NoError(err)
+				s.Equal(jetstream.DeliverNewPolicy, info.Config.DeliverPolicy)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
 func (s *StreamPublicTestSuite) TestStreamInfo() {
 	tests := []struct {
 		name         string
