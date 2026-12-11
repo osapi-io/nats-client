@@ -29,7 +29,7 @@ import (
 
 var _ propagation.TextMapCarrier = headerCarrier{}
 
-// headerCarrier is a propagation.TextMapCarrier over the headers of a NATS
+// headerCarrier is a propagation.TextMapCarrier over the headers of one NATS
 // message. NATS header keys are case sensitive, and a client in another
 // language writes the W3C keys in lower case, such as "traceparent". Set
 // keeps the key that the propagator gives, and Get finds a key in any case.
