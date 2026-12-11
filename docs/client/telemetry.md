@@ -33,7 +33,8 @@ traces of the requests.
 Each span has `db.system.name` (`nats`), `db.operation.name`, and `db.namespace`
 (the bucket or the stream). A span can also have `nats.kv.key`,
 `nats.object.name`, `nats.consumer.name`, or `messaging.destination.name` (the
-subject).
+subject). The span of `StreamRead` (`stream.read`) has `nats.message.count`: its
+`count`, the maximum number of messages that the call reads.
 
 `Publish` and `PublishCore` put the trace context of their span in the headers
 of the message. `Subscribe` and `Consume` continue that trace. Thus the span of
