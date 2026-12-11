@@ -632,7 +632,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
 				s.Require().NoError(err)
-				s.Equal(3, got.MaxReconnect)
+				s.Equal(4, got.MaxReconnect)
 				s.Equal(time.Second, got.ReconnectWait)
 				s.True(got.RetryOnFailedConnect)
 			},
