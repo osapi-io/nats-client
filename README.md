@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<p align="center">A Go package that connects to a NATS server and operates on it.</p>
+<p align="center">A Go package that connects to a NATS server and works with it.</p>
 
 <p align="center">
   <a href="https://github.com/osapi-io/nats-client/releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/osapi-io/nats-client?style=for-the-badge"></a>
