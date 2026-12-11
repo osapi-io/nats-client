@@ -1,7 +1,8 @@
 # Streams
 
-These methods create JetStream streams and their durable consumers, and read the
-state and the messages of a stream. Each method takes the name of the stream.
+These methods create JetStream streams. They create, read and delete the durable
+consumers of a stream, and read the state and the messages of a stream. Each
+method takes the name of the stream.
 
 ## Methods
 
@@ -9,6 +10,8 @@ state and the messages of a stream. Each method takes the name of the stream.
 | ------------------------------------------ | -------------------------------------------------------------- |
 | `StreamCreateOrUpdate(ctx, config)`        | Create a stream, or change it to agree with the configuration  |
 | `ConsumerCreateOrUpdate(ctx, stream, cfg)` | Create a durable consumer on a stream, or change it            |
+| `ConsumerInfo(ctx, stream, name)`          | Return the configuration and the current state of a consumer   |
+| `ConsumerDelete(ctx, stream, name)`        | Delete a consumer from a stream                                |
 | `StreamInfo(ctx, name)`                    | Return the configuration and the current state of a stream     |
 | `StreamLastMsg(ctx, name, subject)`        | Return the last message on a subject                           |
 | `StreamRead(ctx, name, from, count)`       | Read up to `count` messages in order, from the sequence `from` |
@@ -44,7 +47,14 @@ msgs, err := c.StreamRead(ctx, "AUDIT", 1, 100)
   consumer on the server.
 - When the read stops with an error, `StreamRead` returns the messages that it
   read and the error.
-- `StreamInfo` asks the server each time. Thus the state is current.
+- `StreamInfo` and `ConsumerInfo` ask the server each time. Thus the state is
+  current.
+- `ConsumerInfo` and `ConsumerDelete` return an error that wraps
+  `jetstream.ErrConsumerNotFound` when the consumer is not there. Use
+  `errors.Is` to find it.
+- NATS cannot change the deliver policy of a consumer that exists. To change it,
+  delete the consumer with `ConsumerDelete`, then make it again with
+  `ConsumerCreateOrUpdate`. The new consumer starts at its own deliver policy.
 - NATS cannot change the storage type of a stream that exists. For a stream with
   a different storage type, `StreamCreateOrUpdate` keeps the storage type,
   applies the rest of the config, and logs a warning.
