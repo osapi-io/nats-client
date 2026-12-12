@@ -22,6 +22,8 @@ package client
 
 import (
 	"errors"
+	"net/url"
+	"strings"
 	"sync"
 
 	"github.com/nats-io/nats.go"
@@ -127,28 +129,49 @@ func (c *Client) forgetHandles() {
 	c.streams.Clear()
 }
 
-// ConnectedURL returns the URL of the NATS server the client is connected to.
-// Returns an empty string if not connected.
-func (c *Client) ConnectedURL() string {
-	var url string
-	//nolint:errcheck // its only error is no connection, which gives ""
+// Connection returns the state of the connection: the server that the client
+// is on, the other servers that it announced, and the time of the last
+// reconnect. Before Connect, after Close and during a reconnect, the fields
+// of the server are empty, as nats.go gives them. No URL has a user part.
+func (c *Client) Connection() Connection {
+	var conn Connection
+	if c.opts != nil {
+		conn.Configured = []string{withoutUser(serverURL(c.opts))}
+	}
+	if at := c.reconnectedAt.Load(); at != nil {
+		conn.ReconnectedAt = *at
+	}
+	//nolint:errcheck // its only error is no connection, which leaves the fields of the server empty
 	_ = c.withConn(func(nc NATSConnector) error {
-		url = nc.ConnectedUrl()
+		conn.URL = withoutUser(nc.ConnectedURLRedacted())
+		conn.ServerName = nc.ConnectedServerName()
+		conn.ServerID = nc.ConnectedServerID()
+		conn.Addr = nc.ConnectedAddr()
+		conn.Version = nc.ConnectedServerVersion()
+		known := nc.DiscoveredServers()
+		conn.Known = make([]string, len(known))
+		for i, u := range known {
+			conn.Known[i] = withoutUser(u)
+		}
+
 		return nil
 	})
 
-	return url
+	return conn
 }
 
-// ConnectedServerVersion returns the version of the connected NATS server.
-// Returns an empty string if not connected or the version is unavailable.
-func (c *Client) ConnectedServerVersion() string {
-	var version string
-	//nolint:errcheck // its only error is no connection, which gives ""
-	_ = c.withConn(func(nc NATSConnector) error {
-		version = nc.ConnectedServerVersion()
-		return nil
-	})
+// withoutUser returns raw with no user part: no user, no password and no
+// token. ConnectedUrlRedacted of nats.go hides only a password, and nats.go
+// reads a user with no password as a token. A raw that does not parse loses
+// each character up to its last '@'.
+func withoutUser(
+	raw string,
+) string {
+	if u, err := url.Parse(raw); err == nil {
+		u.User = nil
 
-	return version
+		return u.String()
+	}
+
+	return raw[strings.LastIndex(raw, "@")+1:]
 }

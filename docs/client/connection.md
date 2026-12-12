@@ -4,12 +4,11 @@ The client connects to a NATS server. You select the authentication type.
 
 ## Methods
 
-| Method                     | Description                                                  |
-| -------------------------- | ------------------------------------------------------------ |
-| `Connect()`                | Open the connection to NATS and make a JetStream handle      |
-| `Close()`                  | Close the NATS connection, and forget the handles            |
-| `ConnectedURL()`           | The URL of the connected server, or empty when not connected |
-| `ConnectedServerVersion()` | The version of the connected server, or empty when not known |
+| Method         | Description                                              |
+| -------------- | -------------------------------------------------------- |
+| `Connect()`    | Open the connection to NATS and make a JetStream handle  |
+| `Close()`      | Close the NATS connection, and forget the handles        |
+| `Connection()` | The server that the client is on, and the last reconnect |
 
 ## Usage
 
@@ -122,11 +121,31 @@ Leave `RetryFirstConnect` off for a command that runs one time. Then `Connect`
 returns the error of the first try, such as a wrong address or a refused
 credential, and does not wait.
 
+## The server that the client is on
+
+`Connection()` returns the state of the connection as one value, a `Connection`:
+
+| Field           | Has                                                     |
+| --------------- | ------------------------------------------------------- |
+| `Configured`    | The URL of `Options`                                    |
+| `URL`           | The URL of the server that the client is on             |
+| `ServerName`    | The name of that server                                 |
+| `ServerID`      | The ID of that server                                   |
+| `Addr`          | The IP address and the port of that server              |
+| `Version`       | The version of that server                              |
+| `Known`         | The URLs of the other servers that the server announced |
+| `ReconnectedAt` | The time of the last reconnect, zero before the first   |
+
+Before `Connect`, after `Close` and during a reconnect, the fields of the server
+are empty. No URL has a user part: no user, no password and no token. `Known`
+has URLs, not names, because a server announces the client URLs of the other
+members of its cluster, not their names.
+
 ## Behavior to know
 
 - A call before `Connect`, or after `Close`, returns `ErrNotConnected`. This
-  includes `PublishCore` and `Subscribe`. `ConnectedURL` and
-  `ConnectedServerVersion` return an empty string then.
+  includes `PublishCore`, `Request`, `Respond`, `Subscribe` and
+  `QueueSubscribe`. The fields of the server in `Connection()` are empty then.
 - A call can run while another goroutine calls `Close` or `Connect`. It returns
   its result or `ErrNotConnected`.
 - A second `Connect` without a `Close` between returns `ErrConnected`. So does a
@@ -150,8 +169,8 @@ credential, and does not wait.
   in the same way.
 - `Connect` does not hold the lock of the client while it dials. Thus `Close`
   and the other calls do not wait for a dial.
-- The end of the ctx that `Subscribe` gets unsubscribes. `PublishCore` with a
-  ctx that ended publishes nothing.
+- The end of the ctx that `Subscribe` or `QueueSubscribe` gets unsubscribes.
+  `PublishCore` with a ctx that ended publishes nothing.
 - `JetStream` returns the JetStream API of the connection, for a call that the
   client does not wrap, or `ErrNotConnected`.
 - An IPv6 address in `Host` connects, such as `::1`.

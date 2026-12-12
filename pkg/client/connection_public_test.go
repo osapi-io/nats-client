@@ -24,8 +24,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"os"
 	"sync"
 	"testing"
@@ -350,65 +352,205 @@ func (s *ConnectionPublicTestSuite) TestJetStream() {
 	}
 }
 
-func (s *ConnectionPublicTestSuite) TestConnectedURL() {
+func (s *ConnectionPublicTestSuite) TestConnection() {
 	tests := []struct {
 		name         string
-		setupFunc    func()
-		validateFunc func(string)
+		validateFunc func()
 	}{
 		{
-			name: "returns connected URL",
-			setupFunc: func() {
-				s.mockNATS.EXPECT().
-					ConnectedUrl().
-					Return("nats://localhost:4222")
-			},
-			validateFunc: func(url string) {
-				s.Equal("nats://localhost:4222", url)
+			name: "returns each read of the connection",
+			validateFunc: func() {
+				s.mockNATS.EXPECT().ConnectedURLRedacted().Return("nats://192.0.2.1:4222")
+				s.mockNATS.EXPECT().ConnectedServerName().Return("nats-1")
+				s.mockNATS.EXPECT().ConnectedServerID().Return("NID1")
+				s.mockNATS.EXPECT().ConnectedAddr().Return("192.0.2.1:4222")
+				s.mockNATS.EXPECT().ConnectedServerVersion().Return("2.15.3")
+				s.mockNATS.EXPECT().DiscoveredServers().Return([]string{"nats://192.0.2.2:4222"})
+
+				s.Equal(client.Connection{
+					Configured: []string{"nats://localhost:4222"},
+					URL:        "nats://192.0.2.1:4222",
+					ServerName: "nats-1",
+					ServerID:   "NID1",
+					Addr:       "192.0.2.1:4222",
+					Version:    "2.15.3",
+					Known:      []string{"nats://192.0.2.2:4222"},
+				}, s.client.Connection())
 			},
 		},
 		{
-			name: "returns empty string when NC is nil",
-			setupFunc: func() {
-				s.client.NC = nil
+			name: "before Connect has only the configured URL",
+			validateFunc: func() {
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host: "127.0.0.1",
+					Port: 4222,
+				})
+
+				s.Equal(
+					client.Connection{Configured: []string{"nats://127.0.0.1:4222"}},
+					c.Connection(),
+				)
 			},
-			validateFunc: func(url string) {
-				s.Empty(url)
+		},
+		{
+			name: "with no options is empty",
+			validateFunc: func() {
+				s.Equal(client.Connection{}, client.New(nil, nil).Connection())
+			},
+		},
+		{
+			name: "on a server has the configured URL, the name, the ID and the address",
+			validateFunc: func() {
+				srv := startServer(s.T(), &server.Options{
+					ServerName: "nats-1",
+					Host:       "127.0.0.1",
+					Port:       -1,
+				})
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host: "127.0.0.1",
+					Port: srv.Addr().(*net.TCPAddr).Port,
+				})
+				s.Require().NoError(c.Connect(context.Background()))
+
+				s.Equal(client.Connection{
+					Configured: []string{srv.ClientURL()},
+					URL:        srv.ClientURL(),
+					ServerName: "nats-1",
+					ServerID:   srv.ID(),
+					Addr:       srv.Addr().String(),
+					Version:    server.VERSION,
+					Known:      []string{},
+				}, c.Connection())
+
+				c.Close()
+				s.Equal(client.Connection{Configured: []string{srv.ClientURL()}}, c.Connection())
+			},
+		},
+		{
+			name: "in a cluster has the other servers, and after its server stops the new one and the reconnect",
+			validateFunc: func() {
+				servers := startCluster(s.T(), "nats-1", "nats-2", "nats-3")
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host:      "127.0.0.1",
+					Port:      servers[1].Addr().(*net.TCPAddr).Port,
+					Reconnect: client.ReconnectOptions{Wait: 10 * time.Millisecond},
+				})
+				s.Require().NoError(c.Connect(context.Background()))
+				s.T().Cleanup(c.Close)
+
+				s.Eventually(func() bool { return len(c.Connection().Known) == 2 },
+					5*time.Second, 10*time.Millisecond)
+				before := c.Connection()
+				s.Equal("nats-2", before.ServerName)
+				s.ElementsMatch(
+					[]string{servers[0].ClientURL(), servers[2].ClientURL()},
+					before.Known,
+				)
+				s.Zero(before.ReconnectedAt)
+
+				stopped := time.Now()
+				servers[1].Shutdown()
+				s.Eventually(func() bool {
+					after := c.Connection()
+					return after.ServerName != "" && !after.ReconnectedAt.IsZero()
+				}, 5*time.Second, 10*time.Millisecond)
+				after := c.Connection()
+				s.Contains([]string{"nats-1", "nats-3"}, after.ServerName)
+				s.Contains([]string{servers[0].ClientURL(), servers[2].ClientURL()}, after.URL)
+				s.False(after.ReconnectedAt.Before(stopped))
+			},
+		},
+		{
+			name: "a token or a user and a password in a URL is in no field",
+			validateFunc: func() {
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host: "s3cret-token@192.0.2.1",
+					Port: 4222,
+				})
+				c.NC = s.mockNATS
+				client.SetJetStream(c, s.mockJS)
+				s.mockNATS.EXPECT().
+					ConnectedURLRedacted().
+					Return("nats://s3cret-token@192.0.2.1:4222")
+				s.mockNATS.EXPECT().ConnectedServerName().Return("nats-1")
+				s.mockNATS.EXPECT().ConnectedServerID().Return("NID1")
+				s.mockNATS.EXPECT().ConnectedAddr().Return("192.0.2.1:4222")
+				s.mockNATS.EXPECT().ConnectedServerVersion().Return("2.15.3")
+				s.mockNATS.EXPECT().DiscoveredServers().Return([]string{
+					"nats://alice:example-password@192.0.2.2:4222",
+					"nats://s3cret-token@192.0.2.3 4222",
+				})
+
+				conn := c.Connection()
+				s.Equal(client.Connection{
+					Configured: []string{"nats://192.0.2.1:4222"},
+					URL:        "nats://192.0.2.1:4222",
+					ServerName: "nats-1",
+					ServerID:   "NID1",
+					Addr:       "192.0.2.1:4222",
+					Version:    "2.15.3",
+					Known:      []string{"nats://192.0.2.2:4222", "192.0.2.3 4222"},
+				}, conn)
+				for _, secret := range []string{"s3cret-token", "alice", "example-password"} {
+					s.NotContains(fmt.Sprintf("%#v", conn), secret)
+				}
+			},
+		},
+		{
+			name: "on a server with a token in the URL no field has the token",
+			validateFunc: func() {
+				srv := startServer(s.T(), &server.Options{
+					Host:          "127.0.0.1",
+					Port:          -1,
+					Authorization: "s3cret-token",
+				})
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host: "s3cret-token@127.0.0.1",
+					Port: srv.Addr().(*net.TCPAddr).Port,
+				})
+				s.Require().NoError(c.Connect(context.Background()))
+				s.T().Cleanup(c.Close)
+
+				conn := c.Connection()
+				s.Equal(srv.ClientURL(), conn.URL)
+				s.Equal([]string{srv.ClientURL()}, conn.Configured)
+				s.NotContains(fmt.Sprintf("%#v", conn), "s3cret-token")
+			},
+		},
+		{
+			name: "with a user and a password no field has either",
+			validateFunc: func() {
+				srv := startServer(s.T(), &server.Options{
+					Host:     "127.0.0.1",
+					Port:     -1,
+					Username: "alice",
+					Password: "example-password",
+				})
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host: "127.0.0.1",
+					Port: srv.Addr().(*net.TCPAddr).Port,
+					Auth: client.AuthOptions{
+						AuthType: client.UserPassAuth,
+						Username: "alice",
+						Password: "example-password",
+					},
+				})
+				s.Require().NoError(c.Connect(context.Background()))
+				s.T().Cleanup(c.Close)
+
+				conn := c.Connection()
+				s.Require().NotEmpty(conn.URL)
+				s.NotContains(fmt.Sprintf("%#v", conn), "example-password")
+				s.NotContains(fmt.Sprintf("%#v", conn), "alice")
 			},
 		},
 	}
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			tc.setupFunc()
-			tc.validateFunc(s.client.ConnectedURL())
+			s.SetupTest()
+			tc.validateFunc()
 		})
-	}
-}
-
-func (s *ConnectionPublicTestSuite) TestConnectedServerVersion() {
-	tests := []struct {
-		name         string
-		validateFunc func()
-	}{
-		{
-			name: "returns the version of the connection",
-			validateFunc: func() {
-				s.mockNATS.EXPECT().ConnectedServerVersion().Return("2.11.0")
-				s.Equal("2.11.0", s.client.ConnectedServerVersion())
-			},
-		},
-		{
-			name: "returns empty string when NC is nil",
-			validateFunc: func() {
-				s.client.NC = nil
-				s.Empty(s.client.ConnectedServerVersion())
-			},
-		},
-	}
-
-	for _, tc := range tests {
-		s.Run(tc.name, tc.validateFunc)
 	}
 }
 
@@ -476,6 +618,43 @@ func startServer(
 	t.Cleanup(srv.Shutdown)
 
 	return srv
+}
+
+// startCluster starts a cluster of a server for each of names, each on free
+// ports, and waits until each has a route to each other one. The cleanup of t
+// stops them.
+func startCluster(
+	t *testing.T,
+	names ...string,
+) []*server.Server {
+	t.Helper()
+	cluster := func(name string, routes []*url.URL) *server.Options {
+		return &server.Options{
+			ServerName: name,
+			Host:       "127.0.0.1",
+			Port:       -1,
+			Cluster:    server.ClusterOpts{Name: "c", Host: "127.0.0.1", Port: -1},
+			Routes:     routes,
+		}
+	}
+	seed := startServer(t, cluster(names[0], nil))
+	routes := server.RoutesFromStr(fmt.Sprintf("nats://%s", seed.ClusterAddr()))
+	servers := make([]*server.Server, 0, len(names))
+	servers = append(servers, seed)
+	for _, name := range names[1:] {
+		servers = append(servers, startServer(t, cluster(name, routes)))
+	}
+	require.Eventually(t, func() bool {
+		for _, srv := range servers {
+			if srv.NumRemotes() != len(servers)-1 {
+				return false
+			}
+		}
+
+		return true
+	}, 5*time.Second, 10*time.Millisecond)
+
+	return servers
 }
 
 // connectJetStream starts a NATS server with JetStream on a free port, and

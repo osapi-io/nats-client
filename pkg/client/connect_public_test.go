@@ -839,7 +839,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			},
 			validateFunc: func(c *client.Client, err error, _ nats.Options) {
 				s.Require().NoError(err)
-				s.Contains(c.ConnectedURL(), "tls://")
+				s.Contains(c.Connection().URL, "tls://")
 				c.Close()
 			},
 		},
@@ -909,8 +909,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 							return
 						default:
 						}
-						_ = c.ConnectedURL()
-						_ = c.ConnectedServerVersion()
+						_ = c.Connection()
 						for _, err := range []error{
 							c.PublishCore(ctx, "x", []byte("y")),
 							subscribe(ctx, c),
@@ -932,7 +931,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 				calls.Wait()
 
 				s.Empty(unexpected)
-				s.NotEmpty(c.ConnectedURL())
+				s.NotEmpty(c.Connection().URL)
 			},
 		},
 		{
@@ -989,7 +988,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 				s.Eventually(func() bool {
 					return strings.Contains(reconnectLogs.String(), `msg="reconnected to NATS"`)
 				}, 5*time.Second, 10*time.Millisecond)
-				s.NotEmpty(c.ConnectedURL())
+				s.NotEmpty(c.Connection().URL)
 			},
 		},
 	}

@@ -1,9 +1,9 @@
 # Messaging
 
 These methods publish messages, and give the messages of a subject or a consumer
-to a handler. `Publish` and `Consume` use JetStream. `PublishCore` and
-`Subscribe` use core NATS. Core NATS does not keep a message. A message goes
-only to the subscribers that listen at that time.
+to a handler. `Publish` and `Consume` use JetStream. `PublishCore`, `Request`,
+`Respond`, `Subscribe` and `QueueSubscribe` use core NATS. Core NATS does not
+keep a message. A message goes only to the subscribers that listen at that time.
 
 ## Methods
 
@@ -11,7 +11,10 @@ only to the subscribers that listen at that time.
 | ----------------------------------------------- | --------------------------------------------------------------- |
 | `Publish(ctx, subject, data)`                   | Publish a message to a JetStream subject                        |
 | `PublishCore(ctx, subject, data)`               | Publish a message with core NATS                                |
+| `Request(ctx, subject, data)`                   | Send a request with core NATS and return the reply              |
+| `Respond(ctx, msg, data)`                       | Send data as the reply to the request `msg`                     |
 | `Subscribe(ctx, subject, handler)`              | Give each core NATS message on a subject to the handler         |
+| `QueueSubscribe(ctx, subject, queue, handler)`  | Give each message on a subject to one member of a queue group   |
 | `Consume(ctx, stream, consumer, handler, opts)` | Give each message of a durable consumer to the handler          |
 | `MessageContext(ctx, header)`                   | Return `ctx` with the trace context of the headers of a message |
 
@@ -40,6 +43,11 @@ sub, err := c.Subscribe(ctx, "enroll.response.web-01",
         handle(ctx, msg.Data)
     })
 defer sub.Unsubscribe()
+
+_, err = c.QueueSubscribe(ctx, "enroll.request", "controllers",
+    func(ctx context.Context, msg *nats.Msg) {
+        _ = c.Respond(ctx, msg, answer(ctx, msg.Data))
+    })
 ```
 
 ## Behavior to know
@@ -64,6 +72,18 @@ defer sub.Unsubscribe()
   message also stops when `ctx` ends. Thus a shutdown does not wait for the pull
   request to expire. `Consume` returns only after each handler that it started
   has returned.
+- `Request` waits for the reply until the deadline of `ctx`. When `ctx` has no
+  deadline, it waits `DefaultRequestTimeout`, 15 s. A `Close` during the wait
+  ends the request with `nats.ErrConnectionClosed`. `Request` with a `ctx` that
+  ended sends nothing.
+- `Respond` sends the reply to the reply subject of `msg`. A `msg` with no reply
+  subject returns `nats.ErrMsgNoReply`. `Respond` with a `ctx` that ended sends
+  nothing.
+- `QueueSubscribe` is `Subscribe` as a member of the queue group `queue`. NATS
+  gives each message on the subject to one member of the group only. Thus each
+  controller of a cluster can subscribe to a request subject, and only one
+  controller answers each request. The other rules of `Subscribe` apply to
+  `QueueSubscribe` too.
 - A panic in a `Subscribe` handler does not stop the process. The span of the
   message records it as an error.
 - `Subscribe` with a `ctx` that ended subscribes nothing. The end of `ctx`
