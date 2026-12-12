@@ -136,7 +136,7 @@ func (c *Client) forgetHandles() {
 func (c *Client) Connection() Connection {
 	var conn Connection
 	if c.opts != nil {
-		conn.Configured = []string{withoutUser(serverURL(c.opts))}
+		conn.Configured = configured(c.opts)
 	}
 	if at := c.reconnectedAt.Load(); at != nil {
 		conn.ReconnectedAt = *at
@@ -158,6 +158,18 @@ func (c *Client) Connection() Connection {
 	})
 
 	return conn
+}
+
+// configured is each URL of opts, with no user part.
+func configured(
+	opts *Options,
+) []string {
+	urls := make([]string, len(opts.URLs))
+	for i, u := range opts.URLs {
+		urls[i] = withoutUser(u)
+	}
+
+	return urls
 }
 
 // withoutUser returns raw with no user part: no user, no password and no

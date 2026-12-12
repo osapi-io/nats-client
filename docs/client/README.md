@@ -14,8 +14,7 @@ declares the interface that it needs, in the package that uses it.
 
 ```go
 c := client.New(logger, &client.Options{
-    Host: "localhost",
-    Port: 4222,
+    URLs: []string{"nats://localhost:4222"},
     Name: "my-app",
 })
 

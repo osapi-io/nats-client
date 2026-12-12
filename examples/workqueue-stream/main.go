@@ -49,8 +49,7 @@ func main() {
 	logger := slog.Default()
 
 	opts := &client.Options{
-		Host: "localhost",
-		Port: 4222,
+		URLs: []string{"nats://localhost:4222"},
 		Name: workerName,
 		Auth: client.AuthOptions{
 			AuthType: client.NoAuth,

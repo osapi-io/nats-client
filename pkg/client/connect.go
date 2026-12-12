@@ -25,9 +25,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"os"
-	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -41,6 +40,9 @@ var ErrConnected = errors.New("already connected: call Close first")
 // ErrNoOptions is the error of a Connect on a client that New made with nil
 // options.
 var ErrNoOptions = errors.New("no options: give New the options of the connection")
+
+// ErrNoURLs is the error of a Connect with no URL in Options.URLs.
+var ErrNoURLs = errors.New("no URLs: give Options.URLs the servers of the connection")
 
 // GetJetStream is a public variable function wrapping jetstream.New.
 var GetJetStream = func(nc *nats.Conn) (jetstream.JetStream, error) {
@@ -68,12 +70,12 @@ func (c *Client) Connect(
 		return fmt.Errorf("connect to nats: %w", err)
 	}
 
-	dialCtx, natsURL, opts, err := c.beginConnect(ctx)
+	dialCtx, urls, opts, err := c.beginConnect(ctx)
 	if err != nil {
 		return err
 	}
 
-	r, late := c.dial(dialCtx, natsURL, opts)
+	r, late := c.dial(dialCtx, urls, opts)
 	if late {
 		return fmt.Errorf("connect to nats: %w", dialCtx.Err())
 	}
@@ -87,8 +89,8 @@ func (c *Client) Connect(
 var afterDial = func() {}
 
 // beginConnect checks the state and the options under the lock, marks the
-// client as connecting, and returns the context of the dial, the URL and the
-// options of nats.go.
+// client as connecting, and returns the context of the dial, the URLs as the
+// one list that nats.go takes, and the options of nats.go.
 func (c *Client) beginConnect(
 	ctx context.Context,
 ) (context.Context, string, []nats.Option, error) {
@@ -100,12 +102,13 @@ func (c *Client) beginConnect(
 	if c.opts == nil {
 		return nil, "", nil, ErrNoOptions
 	}
-
-	natsURL := serverURL(c.opts)
+	if len(c.opts.URLs) == 0 {
+		return nil, "", nil, ErrNoURLs
+	}
 
 	c.logger.Debug(
 		"connecting to NATS server",
-		slog.String("url", withoutUser(natsURL)),
+		slog.String("urls", strings.Join(configured(c.opts), ",")),
 		slog.String("auth_type", c.getAuthTypeName()),
 		slog.String("client_name", c.opts.Name),
 	)
@@ -130,20 +133,7 @@ func (c *Client) beginConnect(
 	dialCtx, cancel := context.WithCancel(ctx)
 	c.cancelDial = cancel
 
-	return dialCtx, natsURL, opts, nil
-}
-
-// serverURL is the URL of the server of opts. It has no user and no password:
-// the auth options of nats.go carry them.
-func serverURL(
-	opts *Options,
-) string {
-	scheme := "nats"
-	if opts.TLS != nil {
-		scheme = "tls"
-	}
-
-	return scheme + "://" + net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port))
+	return dialCtx, strings.Join(c.opts.URLs, ","), opts, nil
 }
 
 // authOptions returns the options of nats.go for the authentication of the
@@ -200,18 +190,18 @@ type dialResult struct {
 	err error
 }
 
-// dial connects to natsURL in a goroutine, and waits until it ends or ctx
-// ends. late is true when ctx ended first, and the result is then empty.
+// dial connects to one of urls, a list that commas split, in a goroutine,
+// and waits until it ends or ctx ends. late is true when ctx ended first, and the result is then empty.
 // Then the dial goes on, and the connection that it makes is closed. The
 // client stays connecting until then, so that no Connect dials beside it.
 func (c *Client) dial(
 	ctx context.Context,
-	natsURL string,
+	urls string,
 	opts []nats.Option,
 ) (dialResult, bool) {
 	done := make(chan dialResult, 1)
 	go func() {
-		nc, err := c.NC.Connect(natsURL, opts...)
+		nc, err := c.NC.Connect(urls, opts...)
 		done <- dialResult{nc: nc, err: err}
 	}()
 

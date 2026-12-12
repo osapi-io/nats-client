@@ -5,8 +5,7 @@ Telemetry is off by default. Set `Options.Telemetry` to turn it on.
 
 ```go
 c := client.New(logger, &client.Options{
-    Host:           "localhost",
-    Port:           4222,
+    URLs: []string{"nats://localhost:4222"},
     Telemetry:      true,
     TracerProvider: tp, // nil uses the global provider
     MeterProvider:  mp, // nil uses the global provider

@@ -42,15 +42,13 @@ func (s *ClientPublicTestSuite) TestNew() {
 		{
 			name: "keeps the options it was given",
 			opts: &client.Options{
-				Host: "localhost",
-				Port: 4222,
+				URLs: []string{"nats://localhost:4222"},
 				Name: "test-client",
 				Auth: client.AuthOptions{AuthType: client.NoAuth},
 			},
 			validateFunc: func(c *client.Client) {
 				s.NotNil(c)
-				s.Equal("localhost", client.OptionsOf(c).Host)
-				s.Equal(4222, client.OptionsOf(c).Port)
+				s.Equal([]string{"nats://localhost:4222"}, client.OptionsOf(c).URLs)
 				s.Equal("test-client", client.OptionsOf(c).Name)
 				s.Equal(client.NoAuth, client.OptionsOf(c).Auth.AuthType)
 			},
@@ -58,8 +56,7 @@ func (s *ClientPublicTestSuite) TestNew() {
 		{
 			name: "starts with a connector so Connect has one to call",
 			opts: &client.Options{
-				Host: "localhost",
-				Port: 4222,
+				URLs: []string{"nats://localhost:4222"},
 			},
 			validateFunc: func(c *client.Client) {
 				s.NotNil(c.NC)
@@ -69,8 +66,7 @@ func (s *ClientPublicTestSuite) TestNew() {
 		{
 			name: "leaves JetStream unset until Connect runs",
 			opts: &client.Options{
-				Host: "localhost",
-				Port: 4222,
+				URLs: []string{"nats://localhost:4222"},
 			},
 			validateFunc: func(c *client.Client) {
 				s.Nil(client.JetStreamOf(c))

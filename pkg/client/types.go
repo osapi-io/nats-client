@@ -56,10 +56,12 @@ const (
 // Options holds the configuration for connecting to a NATS server,
 // including connection details and authentication settings.
 type Options struct {
-	// Host specifies the NATS server hostname or IP address.
-	Host string
-	// Port specifies the NATS server port.
-	Port int
+	// URLs are the servers of the connection, each a URL with its scheme,
+	// such as nats://nats.example.com:4222. nats.go connects to one of them,
+	// in a random order, and adds the servers that the cluster announces.
+	// Connect refuses an empty list. Give the credentials in Auth, not in a
+	// URL.
+	URLs []string
 	// Auth contains authentication settings for connecting to the NATS server.
 	Auth AuthOptions
 	// Name is a human-readable name for this client connection.

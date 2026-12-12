@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -229,8 +228,7 @@ func (s *MessagingPublicTestSuite) TestRespond() {
 				tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 				srv := startServer(s.T(), &server.Options{Host: "127.0.0.1", Port: -1})
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host:           "127.0.0.1",
-					Port:           srv.Addr().(*net.TCPAddr).Port,
+					URLs:           []string{srv.ClientURL()},
 					Telemetry:      true,
 					TracerProvider: tp,
 				})
@@ -580,8 +578,7 @@ func (s *MessagingPublicTestSuite) TestQueueSubscribe() {
 				members := make([]*client.Client, 2)
 				for i := range members {
 					members[i] = client.New(slog.New(slog.DiscardHandler), &client.Options{
-						Host: "127.0.0.1",
-						Port: srv.Addr().(*net.TCPAddr).Port,
+						URLs: []string{srv.ClientURL()},
 					})
 					s.Require().NoError(members[i].Connect(s.ctx))
 					s.T().Cleanup(members[i].Close)
@@ -732,8 +729,7 @@ func (s *MessagingPublicTestSuite) realClient(
 	c := client.New(
 		slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		&client.Options{
-			Host: "127.0.0.1",
-			Port: srv.Addr().(*net.TCPAddr).Port,
+			URLs: []string{srv.ClientURL()},
 		},
 	)
 	s.Require().NoError(c.Connect(context.Background()))
