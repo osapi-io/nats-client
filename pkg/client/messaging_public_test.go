@@ -175,6 +175,109 @@ func (s *MessagingPublicTestSuite) TestPublishCore() {
 	}
 }
 
+func (s *MessagingPublicTestSuite) TestRespond() {
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "on a server the reply reaches the requester",
+			validateFunc: func() {
+				c := s.realClient(io.Discard)
+				_, err := c.Subscribe(
+					s.ctx,
+					"join.request",
+					func(ctx context.Context, msg *nats.Msg) {
+						s.NoError(c.Respond(ctx, msg, []byte("ok")))
+					},
+				)
+				s.Require().NoError(err)
+
+				reply, err := c.Request(s.ctx, "join.request", []byte("data"))
+				s.Require().NoError(err)
+				s.Equal([]byte("ok"), reply.Data)
+			},
+		},
+		{
+			name: "a msg with no reply subject returns ErrMsgNoReply and sends nothing",
+			validateFunc: func() {
+				err := s.client.Respond(s.ctx, &nats.Msg{Subject: "join.request"}, []byte("ok"))
+				s.ErrorIs(err, nats.ErrMsgNoReply)
+				s.EqualError(
+					err,
+					"failed to respond to join.request: nats: message does not have a reply",
+				)
+			},
+		},
+		{
+			name: "on a server a closed client refuses",
+			validateFunc: func() {
+				c := s.realClient(io.Discard)
+				c.Close()
+
+				err := c.Respond(s.ctx, &nats.Msg{Subject: "x", Reply: "_INBOX.x"}, []byte("ok"))
+				s.ErrorIs(err, client.ErrNotConnected)
+			},
+		},
+		{
+			name: "on a server the reply has a producer span and carries its trace context",
+			validateFunc: func() {
+				previous := otel.GetTextMapPropagator()
+				otel.SetTextMapPropagator(propagation.TraceContext{})
+				defer otel.SetTextMapPropagator(previous)
+				spans := tracetest.NewSpanRecorder()
+				tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
+				srv := startServer(s.T(), &server.Options{Host: "127.0.0.1", Port: -1})
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					Host:           "127.0.0.1",
+					Port:           srv.Addr().(*net.TCPAddr).Port,
+					Telemetry:      true,
+					TracerProvider: tp,
+				})
+				s.Require().NoError(c.Connect(s.ctx))
+				s.T().Cleanup(c.Close)
+				_, err := c.Subscribe(
+					s.ctx,
+					"join.request",
+					func(ctx context.Context, msg *nats.Msg) {
+						s.NoError(c.Respond(ctx, msg, []byte("ok")))
+					},
+				)
+				s.Require().NoError(err)
+
+				ctx, req := tp.Tracer("test").Start(s.ctx, "join")
+				reply, err := c.Request(ctx, "join.request", nil)
+				req.End()
+				s.Require().NoError(err)
+
+				// The handler ends the span of the reply after the reply is sent.
+				respond := func() sdktrace.ReadOnlySpan {
+					for _, span := range spans.Ended() {
+						if span.Name() == "nats.respond" {
+							return span
+						}
+					}
+
+					return nil
+				}
+				s.Eventually(func() bool { return respond() != nil }, time.Second, time.Millisecond)
+				span := respond()
+				s.Equal(trace.SpanKindProducer, span.SpanKind())
+				s.Equal(req.SpanContext().TraceID(), span.SpanContext().TraceID())
+				s.Equal(
+					span.SpanContext().SpanID(),
+					trace.SpanContextFromContext(client.MessageContext(s.ctx, reply.Header)).
+						SpanID(),
+				)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
 func (s *MessagingPublicTestSuite) TestRequest() {
 	tests := []struct {
 		name         string
