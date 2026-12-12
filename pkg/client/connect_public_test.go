@@ -121,8 +121,10 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 	}
 	// creds is the content of a credentials file of user. The server checks
 	// the JWT, not the client, so it is only the shape of one.
-	user, _ := nkeys.CreateUser()
-	seed, _ := user.Seed()
+	user, err := nkeys.CreateUser()
+	s.Require().NoError(err)
+	seed, err := user.Seed()
+	s.Require().NoError(err)
 	userJWT := "eyJhbGciOiJlZDI1NTE5LW5rZXkifQ.eyJzdWIiOiJVQUxJQ0UifQ.c2lnbmF0dXJl"
 	creds := []byte(fmt.Sprintf(
 		"-----BEGIN NATS USER JWT-----\n%s\n------END NATS USER JWT------\n\n"+
@@ -1080,7 +1082,8 @@ func startTLSServer(
 	t *testing.T,
 ) (int, *x509.CertPool) {
 	t.Helper()
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
 	tmpl := x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: "localhost"},
