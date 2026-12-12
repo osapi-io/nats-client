@@ -101,20 +101,6 @@ func (mr *MockNATSConnectorMockRecorder) ConnectedUrl() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ConnectedUrl", reflect.TypeOf((*MockNATSConnector)(nil).ConnectedUrl))
 }
 
-// Publish mocks base method.
-func (m *MockNATSConnector) Publish(subject string, data []byte) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Publish", subject, data)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// Publish indicates an expected call of Publish.
-func (mr *MockNATSConnectorMockRecorder) Publish(subject, data any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Publish", reflect.TypeOf((*MockNATSConnector)(nil).Publish), subject, data)
-}
-
 // PublishMsg mocks base method.
 func (m *MockNATSConnector) PublishMsg(msg *nats.Msg) error {
 	m.ctrl.T.Helper()
