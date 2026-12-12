@@ -37,14 +37,15 @@ mise install
   major versions of Go. Use one of them.
 - **[uv].** A Python package runner. `just md-fmt` uses it to run [mdformat]. It
   installs nothing into the repository.
-- **[just].** The task runner. Use it to build, test and format. To install it
-  without mise, run `brew install just`.
+- **[just].** The task runner. Use it to build, test and format. Without mise,
+  install it with `brew install just`.
 
 ### Coding agents
 
 This repository works with any coding agent that reads `AGENTS.md`. `CLAUDE.md`
-only points to `AGENTS.md`. Prepare your agent as its documentation tells you.
-This repository does not need a plugin or an extension.
+points to `AGENTS.md` and to the osapi-io constitution. Prepare your agent as
+its documentation tells you. This repository does not need a plugin or an
+extension.
 
 ## Setup
 
@@ -65,6 +66,7 @@ just deps
   - `connect.go`. `Connect()`, and the code that selects the auth type.
   - `connection.go`. Connection lifecycle and accessors: `Close()`,
     `ConnectedURL()`, `ConnectedServerVersion()`.
+  - `carrier.go`. The trace context in the headers of a NATS message.
   - `connect_wrapper.go`. `NATSConnector`, an interface in front of
     `*nats.Conn`. Tests use it to replace the connection.
   - `kv.go`. Key-value buckets and their keys.
@@ -78,18 +80,20 @@ just deps
 
 ## Code style
 
-[gofumpt] formats the Go code. [golangci-lint] examines the Go code for
+`just go-fmt` formats the Go code with the formatters that `.golangci.yml`
+enables. [golangci-lint] runs them, and it also examines the Go code for
 problems. CI makes sure that both pass.
 
 ```bash
 just go-fmt-check   # Check formatting
 just go-fmt         # Auto-fix formatting
 just go-vet         # Run linter
+just go-dead-check  # Fail on functions that nothing reaches
 ```
 
-`.golangci.yml` lists the linters that run. Read the list there. A copy of the
-list in a page becomes incorrect when the configuration changes. Formatting does
-not apply to generated files (`*.gen.go`, `*.pb.go`).
+`.golangci.yml` lists the linters and the formatters that run. Read the lists
+there. A copy of a list in a page becomes incorrect when the configuration
+changes. Formatting does not apply to generated files (`*.gen.go`, `*.pb.go`).
 
 Do not write `//nolint:revive`. It hides a problem and does not fix it. Fix the
 name or the code. When a name must be different in an API, give it an explicit
@@ -97,6 +101,9 @@ name, such as a struct tag.
 
 Do not write an em dash, in a page or in a Go comment. The generated docs come
 from the comments, so a comment is a page too.
+
+`go-dead-check` runs `deadcode`. It fails on each function that no `main` and no
+test reaches, which no linter finds. Remove the function, or call it.
 
 ### Documentation
 
@@ -275,7 +282,7 @@ has one year. Change the second year in the first change of each new year.
 just test           # Run all tests (lint + unit + coverage + markdown format)
 just go-unit       # Run unit tests only
 just go-unit-cov   # Generate coverage report
-go test -run TestName -v ./pkg/client/...  # Run a single test
+go test -run TestName -v ./...  # Run a single test
 ```
 
 The coverage target is 100%. `just test` fails when the total coverage is less
@@ -291,6 +298,10 @@ target. Change the two together. Put the Codecov settings only in
 `.github/codecov.yml`. A `codecov.yml` at the root replaces it, and nothing
 fails. The `threshold` of `.github/codecov.yml` absorbs the rounding of Codecov
 only. `just go-unit-cov-check` is the exact gate at the target.
+
+`.coverignore` names the code that the total does not count, such as the
+generated mocks or the examples. Do not add a file to it to make the total reach
+the target. Write a test.
 
 ### Test file conventions
 
@@ -317,13 +328,15 @@ only. `just go-unit-cov-check` is the exact gate at the target.
   alias or a setter. Do not use an alias to test again what the test of the
   caller already reaches. Use it for a helper that has its own contract.
 
+### Tests in this repository
+
 The external tests of this repository are in `package client_test`. Their tables
 have `validateFunc` callbacks.
 
 ## Before you commit
 
-Run `just ready` before you commit. It makes sure that generated code, package
-documentation, format and lint are current:
+Run `just ready` before you commit. It corrects what a tool can correct, such as
+the format of each file:
 
 ```bash
 just ready
@@ -394,7 +407,6 @@ Open a [Discussion] on GitHub.
 [conventional commits]: https://www.conventionalcommits.org
 [discussion]: https://github.com/osapi-io/nats-client/discussions
 [go]: https://go.dev
-[gofumpt]: https://github.com/mvdan/gofumpt
 [golangci-lint]: https://golangci-lint.run
 [just]: https://just.systems
 [mdformat]: https://pypi.org/project/mdformat/
