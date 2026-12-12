@@ -29,8 +29,12 @@ import (
 // NATSConnector defines an interface for managing a NATS connection.
 type NATSConnector interface {
 	Close()
-	ConnectedUrl() string
+	ConnectedURLRedacted() string
+	ConnectedServerName() string
+	ConnectedServerID() string
+	ConnectedAddr() string
 	ConnectedServerVersion() string
+	DiscoveredServers() []string
 	Connect(url string, opts ...nats.Option) (*nats.Conn, error)
 	Subscribe(subject string, handler nats.MsgHandler) (*nats.Subscription, error)
 	QueueSubscribe(subject, queue string, handler nats.MsgHandler) (*nats.Subscription, error)
@@ -48,17 +52,40 @@ func (n *NATSConnWrapper) Close() {
 	n.Conn.Close()
 }
 
-// ConnectedUrl wraps the ConnectedUrl method of nats.Conn.
-//
-//revive:disable-next-line var-naming
-func (n *NATSConnWrapper) ConnectedUrl() string {
-	return n.Conn.ConnectedUrl()
+// ConnectedURLRedacted wraps the ConnectedUrlRedacted method of nats.Conn:
+// the URL of the server, with no password. It is empty when not connected.
+func (n *NATSConnWrapper) ConnectedURLRedacted() string {
+	return n.Conn.ConnectedUrlRedacted()
+}
+
+// ConnectedServerName wraps the ConnectedServerName method of nats.Conn. It
+// is empty when not connected.
+func (n *NATSConnWrapper) ConnectedServerName() string {
+	return n.Conn.ConnectedServerName()
+}
+
+// ConnectedServerID wraps the ConnectedServerId method of nats.Conn. It is
+// empty when not connected.
+func (n *NATSConnWrapper) ConnectedServerID() string {
+	return n.Conn.ConnectedServerId()
+}
+
+// ConnectedAddr wraps the ConnectedAddr method of nats.Conn: the IP address
+// and the port of the server. It is empty when not connected.
+func (n *NATSConnWrapper) ConnectedAddr() string {
+	return n.Conn.ConnectedAddr()
 }
 
 // ConnectedServerVersion wraps the ConnectedServerVersion method of
 // nats.Conn. It is empty before Connect.
 func (n *NATSConnWrapper) ConnectedServerVersion() string {
 	return n.Conn.ConnectedServerVersion()
+}
+
+// DiscoveredServers wraps the DiscoveredServers method of nats.Conn: the URLs
+// of the other servers that the server announced. Call it after Connect.
+func (n *NATSConnWrapper) DiscoveredServers() []string {
+	return n.Conn.DiscoveredServers()
 }
 
 // Connect establishes a connection to the NATS server with the given URL and options.

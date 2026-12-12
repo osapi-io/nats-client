@@ -64,7 +64,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer c.Close()
-	logger.Info("connected", "url", c.ConnectedURL())
+	logger.Info("connected", "url", c.Connection().URL)
 
 	// Provision the stream and consumer from a declarative config.
 	// (For example, this creates a stream "jobs" with a consumer named worker_high

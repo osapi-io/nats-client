@@ -52,7 +52,7 @@ func main() {
 		os.Exit(1)
 	}
 	defer c.Close()
-	logger.Info("connected", "url", c.ConnectedURL())
+	logger.Info("connected", "url", c.Connection().URL)
 
 	ctx := context.Background()
 
