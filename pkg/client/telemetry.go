@@ -148,6 +148,7 @@ func (t *telemetry) start(
 		return ctx, nil
 	}
 
+	//nolint:spancheck // start gives the span to its caller, and end ends it
 	return t.tracer.Start(ctx, o.name, trace.WithSpanKind(kind), trace.WithAttributes(o.attrs...))
 }
 

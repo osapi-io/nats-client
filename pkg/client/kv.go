@@ -223,6 +223,7 @@ func (c *Client) KVKeys(
 				if err != nil {
 					return nil, err
 				}
+				//nolint:errcheck // the server removes the consumer that a failed stop leaves
 				defer func() { _ = watcher.Stop() }()
 
 				return readKeys(ctx, bucket, watcher.Updates())
@@ -290,6 +291,7 @@ func (c *Client) KVWatch(
 	out := make(chan jetstream.KeyValueEntry)
 	go func() {
 		defer close(out)
+		//nolint:errcheck // the server removes the consumer that a failed stop leaves
 		defer func() { _ = watcher.Stop() }()
 
 		for {

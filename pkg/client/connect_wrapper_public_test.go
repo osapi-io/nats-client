@@ -280,7 +280,10 @@ func (s *ConnectWrapperPublicTestSuite) TestRequestMsgWithContext() {
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			_, err := s.conn.Subscribe("x.echo", func(msg *nats.Msg) { _ = msg.Respond(msg.Data) })
+			_, err := s.conn.Subscribe(
+				"x.echo",
+				func(msg *nats.Msg) { s.NoError(msg.Respond(msg.Data)) },
+			)
 			s.Require().NoError(err)
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

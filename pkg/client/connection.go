@@ -131,6 +131,7 @@ func (c *Client) forgetHandles() {
 // Returns an empty string if not connected.
 func (c *Client) ConnectedURL() string {
 	var url string
+	//nolint:errcheck // its only error is no connection, which gives ""
 	_ = c.withConn(func(nc NATSConnector) error {
 		url = nc.ConnectedUrl()
 		return nil
@@ -143,6 +144,7 @@ func (c *Client) ConnectedURL() string {
 // Returns an empty string if not connected or the version is unavailable.
 func (c *Client) ConnectedServerVersion() string {
 	var version string
+	//nolint:errcheck // its only error is no connection, which gives ""
 	_ = c.withConn(func(nc NATSConnector) error {
 		version = nc.ConnectedServerVersion()
 		return nil
