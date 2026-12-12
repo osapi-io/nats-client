@@ -40,8 +40,7 @@ func (s *ConnectTestSuite) SetupTest() {
 	s.client = &Client{
 		logger: s.logger,
 		opts: &Options{
-			Host: "localhost",
-			Port: 4222,
+			URLs: []string{"nats://localhost:4222"},
 			Auth: AuthOptions{
 				AuthType: NoAuth,
 			},

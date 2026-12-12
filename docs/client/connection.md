@@ -1,6 +1,7 @@
 # Connection management
 
-The client connects to a NATS server. You select the authentication type.
+The client connects to one of the NATS servers of `Options.URLs`. You select the
+authentication type.
 
 ## Methods
 
@@ -15,15 +16,13 @@ The client connects to a NATS server. You select the authentication type.
 ```go
 // No authentication
 c := client.New(logger, &client.Options{
-    Host: "localhost",
-    Port: 4222,
+    URLs: []string{"nats://localhost:4222"},
     Name: "my-app",
 })
 
 // Username/password authentication
 c := client.New(logger, &client.Options{
-    Host: "localhost",
-    Port: 4222,
+    URLs: []string{"nats://localhost:4222"},
     Name: "my-app",
     Auth: client.AuthOptions{
         AuthType: client.UserPassAuth,
@@ -34,8 +33,7 @@ c := client.New(logger, &client.Options{
 
 // NKey authentication
 c := client.New(logger, &client.Options{
-    Host: "localhost",
-    Port: 4222,
+    URLs: []string{"nats://localhost:4222"},
     Name: "my-app",
     Auth: client.AuthOptions{
         AuthType: client.NKeyAuth,
@@ -45,8 +43,7 @@ c := client.New(logger, &client.Options{
 
 // Credentials file authentication, for a server in operator (JWT) mode
 c := client.New(logger, &client.Options{
-    Host: "localhost",
-    Port: 4222,
+    URLs: []string{"nats://localhost:4222"},
     Name: "my-app",
     Auth: client.AuthOptions{
         AuthType:  client.CredsAuth,
@@ -56,8 +53,7 @@ c := client.New(logger, &client.Options{
 
 // Credentials in memory, for creds that are not in a file
 c := client.New(logger, &client.Options{
-    Host: "localhost",
-    Port: 4222,
+    URLs: []string{"nats://localhost:4222"},
     Name: "my-app",
     Auth: client.AuthOptions{
         AuthType: client.CredsAuth,
@@ -67,8 +63,7 @@ c := client.New(logger, &client.Options{
 
 // Token authentication, such as for a server whose auth callout checks it
 c := client.New(logger, &client.Options{
-    Host: "localhost",
-    Port: 4222,
+    URLs: []string{"nats://localhost:4222"},
     Name: "my-app",
     Auth: client.AuthOptions{
         AuthType: client.TokenAuth,
@@ -79,8 +74,7 @@ c := client.New(logger, &client.Options{
 // TLS, with any of the modes above: the roots to trust, and a client
 // certificate when the server asks for one
 c := client.New(logger, &client.Options{
-    Host: "nats.example.com",
-    Port: 4222,
+    URLs: []string{"tls://nats.example.com:4222"},
     Name: "my-app",
     TLS:  &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
 })
@@ -90,6 +84,28 @@ if err := c.Connect(ctx); err != nil {
 }
 defer c.Close()
 ```
+
+## The servers
+
+`Options.URLs` is a list of servers, each a URL with its scheme: `nats://` or
+`tls://`. `Connect` gives the list to nats.go as one list. nats.go connects to
+one of the servers, in a random order. It then adds the servers that the cluster
+announces, and connects to one of them when the connection drops. Give each
+server of a cluster that you know:
+
+```go
+c := client.New(logger, &client.Options{
+    URLs: []string{
+        "nats://nats-1.example.com:4222",
+        "nats://nats-2.example.com:4222",
+        "nats://nats-3.example.com:4222",
+    },
+})
+```
+
+`Connect` refuses an empty list with `ErrNoURLs`. Give the credentials in
+`Options.Auth`, not in a URL. With `Options.TLS`, the client uses TLS with each
+server, also for a `nats://` URL.
 
 ## When the connection drops
 
@@ -105,8 +121,7 @@ s) apart. `Options.Reconnect` changes this:
 ```go
 // A process that runs for a long time, and can start before the server
 c := client.New(logger, &client.Options{
-    Host:      "nats.example.com",
-    Port:      4222,
+    URLs: []string{"nats://nats.example.com:4222"},
     Reconnect: client.ReconnectOptions{RetryFirstConnect: true},
 })
 ```
@@ -127,7 +142,7 @@ credential, and does not wait.
 
 | Field           | Has                                                     |
 | --------------- | ------------------------------------------------------- |
-| `Configured`    | The URL of `Options`                                    |
+| `Configured`    | Each URL of `Options.URLs`                              |
 | `URL`           | The URL of the server that the client is on             |
 | `ServerName`    | The name of that server                                 |
 | `ServerID`      | The ID of that server                                   |
@@ -151,7 +166,8 @@ members of its cluster, not their names.
 - A second `Connect` without a `Close` between returns `ErrConnected`. So does a
   `Connect` while a first `Connect` dials.
 - `Connect` on a client that `New` made with nil options returns `ErrNoOptions`.
-  A nil logger in `New` is `slog.Default()`.
+  A nil logger in `New` is `slog.Default()`. `Connect` with no URL in
+  `Options.URLs` returns `ErrNoURLs`.
 - When JetStream fails to start, `Connect` closes the connection that it made,
   so that the connection does not keep reconnecting.
 - `Close` forgets the handle of each bucket and stream. A bucket or a stream
@@ -160,8 +176,8 @@ members of its cluster, not their names.
   a `Close` and the next `Connect` keeps no handle of the old connection.
 - `Connect` clears the seed bytes of the nkey file after it parses them.
 - `CredsAuth` needs `CredsFile` or `Creds`. `Connect` refuses the two together.
-- The logs of the client name the auth type. They do not have the password, the
-  token or the credentials.
+- The logs of the client name the auth type, and each URL with no user part.
+  They do not have the password, the token or the credentials.
 - The deadline of the ctx that `Connect` gets is the dial timeout of each
   server. A ctx that ended before the dial, or while it ran, ends `Connect` at
   once with the error of the ctx, and leaves no connection. A connection that
@@ -173,4 +189,4 @@ members of its cluster, not their names.
   `PublishCore` with a ctx that ended publishes nothing.
 - `JetStream` returns the JetStream API of the connection, for a call that the
   client does not wrap, or `ErrNotConnected`.
-- An IPv6 address in `Host` connects, such as `::1`.
+- An IPv6 address goes in brackets in its URL, such as `nats://[::1]:4222`.

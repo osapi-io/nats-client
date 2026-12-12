@@ -71,8 +71,7 @@ func (s *ConnectPublicTestSuite) SetupTest() {
 	s.mockNATS = mocks.NewMockNATSConnector(s.mockCtrl)
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	opts := &client.Options{
-		Host: "localhost",
-		Port: 4222,
+		URLs: []string{"nats://localhost:4222"},
 		Auth: client.AuthOptions{AuthType: client.NoAuth},
 		Name: "test-client",
 	}
@@ -137,6 +136,8 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 	var reconnectLogs syncBuffer
 	// tokenPort is the port of the server of the token row.
 	var tokenPort int
+	// cluster is the cluster of the row of a cluster.
+	var cluster []*server.Server
 
 	tests := []struct {
 		name     string
@@ -324,8 +325,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		{
 			name: "CredsAuth with Creds sends the JWT and signs with the seed, and logs neither",
 			opts: &client.Options{
-				Host: "localhost",
-				Port: 4222,
+				URLs: []string{"nats://localhost:4222"},
 				Auth: client.AuthOptions{AuthType: client.CredsAuth, Creds: creds},
 			},
 			logger:    debugLogger,
@@ -346,8 +346,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		{
 			name: "CredsAuth with Creds and CredsFile is refused",
 			opts: &client.Options{
-				Host: "localhost",
-				Port: 4222,
+				URLs: []string{"nats://localhost:4222"},
 				Auth: client.AuthOptions{
 					AuthType:  client.CredsAuth,
 					Creds:     creds,
@@ -361,8 +360,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		{
 			name: "TokenAuth sends the token, and does not log it",
 			opts: &client.Options{
-				Host: "localhost",
-				Port: 4222,
+				URLs: []string{"nats://localhost:4222"},
 				Auth: client.AuthOptions{AuthType: client.TokenAuth, Token: "s3cr3t-token"},
 			},
 			logger:    debugLogger,
@@ -687,7 +685,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "the zero value of Reconnect tries forever, DefaultReconnectWait apart",
-			opts:      &client.Options{Host: "localhost", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
 				s.Require().NoError(err)
@@ -699,8 +697,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		{
 			name: "the Reconnect options set the tries, the wait and the first connect",
 			opts: &client.Options{
-				Host: "localhost",
-				Port: 4222,
+				URLs: []string{"nats://localhost:4222"},
 				Reconnect: client.ReconnectOptions{
 					MaxAttempts:       3,
 					Wait:              time.Second,
@@ -716,8 +713,121 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			},
 		},
 		{
+			name: "dials the URLs of the list as the one list that nats.go takes",
+			opts: &client.Options{URLs: []string{
+				"nats://nats-1.example.com:4222",
+				"nats://nats-2.example.com:4222",
+				"tls://nats-3.example.com:4222",
+			}},
+			mockSetup: capture,
+			validateFunc: func(_ *client.Client, err error, got nats.Options) {
+				s.Require().NoError(err)
+				s.Equal(
+					"nats://nats-1.example.com:4222,nats://nats-2.example.com:4222,"+
+						"tls://nats-3.example.com:4222",
+					got.Url,
+				)
+			},
+		},
+		{
+			name: "refuses an empty list of URLs, and dials nothing",
+			opts: &client.Options{},
+			mockSetup: func(context.CancelFunc, *nats.Options) {
+				// A dial would fail with an error that is not ErrNoURLs.
+				s.mockNATS.EXPECT().
+					Connect(gomock.Any(), gomock.Any()).
+					Return(nil, errors.New("dialed")).
+					AnyTimes()
+			},
+			validateFunc: func(_ *client.Client, err error, _ nats.Options) {
+				s.ErrorIs(err, client.ErrNoURLs)
+			},
+		},
+		{
+			name: "logs each URL of the list, with no user, password or token",
+			opts: &client.Options{URLs: []string{
+				"nats://alice:example-password@nats-1.example.com:4222",
+				"nats://s3cret-token@nats-2.example.com:4222",
+			}},
+			logger:    debugLogger,
+			mockSetup: captureDebug,
+			validateFunc: func(_ *client.Client, err error, _ nats.Options) {
+				s.Require().NoError(err)
+				s.Contains(
+					debugLogs.String(),
+					"urls=nats://nats-1.example.com:4222,nats://nats-2.example.com:4222",
+				)
+				for _, secret := range []string{"alice", "example-password", "s3cret-token"} {
+					s.NotContains(debugLogs.String(), secret)
+				}
+			},
+		},
+		{
+			name: "on a server, a list of one URL connects to it",
+			client: func() *client.Client {
+				srv := startServer(s.T(), &server.Options{Host: "127.0.0.1", Port: -1})
+
+				return client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{srv.ClientURL()},
+				})
+			},
+			validateFunc: func(c *client.Client, err error, _ nats.Options) {
+				s.Require().NoError(err)
+				s.Equal(c.Connection().Configured, []string{c.Connection().URL})
+				c.Close()
+			},
+		},
+		{
+			name: "with a list of three where one server runs, connects to the one that runs",
+			client: func() *client.Client {
+				srv := startServer(s.T(), &server.Options{Host: "127.0.0.1", Port: -1})
+
+				return client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{freeURL(s.T()), srv.ClientURL(), freeURL(s.T())},
+				})
+			},
+			validateFunc: func(c *client.Client, err error, _ nats.Options) {
+				s.Require().NoError(err)
+				s.Equal(c.Connection().Configured[1], c.Connection().URL)
+				c.Close()
+			},
+		},
+		{
+			name: "with the list of a cluster of three, connects, and reconnects to another server after its server stops",
+			client: func() *client.Client {
+				servers := startCluster(s.T(), "nats-1", "nats-2", "nats-3")
+				cluster = servers
+
+				return client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{
+						servers[0].ClientURL(),
+						servers[1].ClientURL(),
+						servers[2].ClientURL(),
+					},
+					Reconnect: client.ReconnectOptions{Wait: 10 * time.Millisecond},
+				})
+			},
+			validateFunc: func(c *client.Client, err error, _ nats.Options) {
+				s.Require().NoError(err)
+				s.T().Cleanup(c.Close)
+				before := c.Connection()
+				for _, srv := range cluster {
+					if srv.ClientURL() == before.URL {
+						srv.Shutdown()
+					}
+				}
+				s.Eventually(func() bool {
+					after := c.Connection()
+
+					return after.URL != "" && after.URL != before.URL &&
+						!after.ReconnectedAt.IsZero()
+				}, 5*time.Second, 10*time.Millisecond)
+				s.Contains(before.Configured, c.Connection().URL)
+			},
+		},
+		{
 			name:      "dials a host name at nats://<host>:<port>",
-			opts:      &client.Options{Host: "nats.example", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://nats.example:4222"}},
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
 				s.Require().NoError(err)
@@ -726,7 +836,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "dials an IPv6 address in brackets",
-			opts:      &client.Options{Host: "::1", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://[::1]:4222"}},
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
 				s.Require().NoError(err)
@@ -735,7 +845,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "the handlers log: a drop that the client asked for is info",
-			opts:      &client.Options{Host: "localhost", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
 			logger:    logger,
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
@@ -747,7 +857,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "the handlers log: a drop with an error is a warning with the error",
-			opts:      &client.Options{Host: "localhost", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
 			logger:    logger,
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
@@ -759,7 +869,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "the handlers log: a reconnect is info with the URL",
-			opts:      &client.Options{Host: "localhost", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
 			logger:    logger,
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
@@ -771,7 +881,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "the handlers log: a close with the last error is an error",
-			opts:      &client.Options{Host: "localhost", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
 			logger:    logger,
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
@@ -786,7 +896,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "the handlers log: a close with no error is info",
-			opts:      &client.Options{Host: "localhost", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
 			logger:    logger,
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
@@ -798,7 +908,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "the handlers log: an error of the server names the subject",
-			opts:      &client.Options{Host: "localhost", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
 			logger:    logger,
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
@@ -813,7 +923,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 		},
 		{
 			name:      "the handlers log: an error with no subscription has no subject",
-			opts:      &client.Options{Host: "localhost", Port: 4222},
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
 			logger:    logger,
 			mockSetup: capture,
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
@@ -832,8 +942,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 				port, roots := startTLSServer(s.T())
 
 				return client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: port,
+					URLs: []string{fmt.Sprintf("tls://127.0.0.1:%d", port)},
 					TLS:  &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
 				})
 			},
@@ -844,13 +953,29 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			},
 		},
 		{
+			// The server refuses a connection with no TLS (the row below), so
+			// a connection is one with TLS.
+			name: "on a TLS server, a nats:// URL with Options.TLS connects with TLS",
+			client: func() *client.Client {
+				port, roots := startTLSServer(s.T())
+
+				return client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{fmt.Sprintf("nats://127.0.0.1:%d", port)},
+					TLS:  &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12},
+				})
+			},
+			validateFunc: func(c *client.Client, err error, _ nats.Options) {
+				s.Require().NoError(err)
+				c.Close()
+			},
+		},
+		{
 			name: "on a TLS server, a client that does not trust its certificate is refused",
 			client: func() *client.Client {
 				port, _ := startTLSServer(s.T())
 
 				return client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: port,
+					URLs: []string{fmt.Sprintf("tls://127.0.0.1:%d", port)},
 					TLS:  &tls.Config{RootCAs: x509.NewCertPool(), MinVersion: tls.VersionTLS12},
 				})
 			},
@@ -864,8 +989,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 				port, _ := startTLSServer(s.T())
 
 				return client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: port,
+					URLs: []string{fmt.Sprintf("nats://127.0.0.1:%d", port)},
 				})
 			},
 			validateFunc: func(_ *client.Client, err error, _ nats.Options) {
@@ -885,8 +1009,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 					},
 				)
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: srv.Addr().(*net.TCPAddr).Port,
+					URLs: []string{srv.ClientURL()},
 				})
 				s.T().Cleanup(c.Close)
 
@@ -944,8 +1067,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 				})
 				tokenPort = srv.Addr().(*net.TCPAddr).Port
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: tokenPort,
+					URLs: []string{fmt.Sprintf("nats://127.0.0.1:%d", tokenPort)},
 					Auth: client.AuthOptions{AuthType: client.TokenAuth, Token: "s3cr3t-token"},
 				})
 				s.T().Cleanup(c.Close)
@@ -956,8 +1078,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 				s.Require().NoError(err)
 
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: tokenPort,
+					URLs: []string{fmt.Sprintf("nats://127.0.0.1:%d", tokenPort)},
 				})
 				s.ErrorIs(c.Connect(context.Background()), nats.ErrAuthorization)
 			},
@@ -967,8 +1088,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			client: func() *client.Client {
 				reconnectSrv = startServer(s.T(), &server.Options{Host: "127.0.0.1", Port: -1})
 				c := client.New(slog.New(slog.NewTextHandler(&reconnectLogs, nil)), &client.Options{
-					Host:      "127.0.0.1",
-					Port:      reconnectSrv.Addr().(*net.TCPAddr).Port,
+					URLs:      []string{reconnectSrv.ClientURL()},
 					Reconnect: client.ReconnectOptions{Wait: 50 * time.Millisecond},
 				})
 				s.T().Cleanup(c.Close)
@@ -1076,6 +1196,18 @@ func TestConnectPublicTestSuite(t *testing.T) {
 
 // startTLSServer starts a NATS server with JetStream and TLS on a free
 // port, with a certificate that it makes. It returns the port and a pool
+// freeURL is the URL of a port of 127.0.0.1 where no server runs.
+func freeURL(
+	t *testing.T,
+) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = l.Close() }()
+
+	return fmt.Sprintf("nats://%s", l.Addr())
+}
+
 // that trusts the certificate. The cleanup of t stops the server.
 func startTLSServer(
 	t *testing.T,

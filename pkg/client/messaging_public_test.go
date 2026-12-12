@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -184,11 +183,14 @@ func (s *MessagingPublicTestSuite) TestRespond() {
 			name: "on a server the reply reaches the requester",
 			validateFunc: func() {
 				c := s.realClient(io.Discard)
+				// The handler runs in a goroutine of nats.go: it sends its
+				// error, and the test asserts it.
+				responded := make(chan error, 1)
 				_, err := c.Subscribe(
 					s.ctx,
 					"join.request",
 					func(ctx context.Context, msg *nats.Msg) {
-						s.NoError(c.Respond(ctx, msg, []byte("ok")))
+						responded <- c.Respond(ctx, msg, []byte("ok"))
 					},
 				)
 				s.Require().NoError(err)
@@ -196,6 +198,7 @@ func (s *MessagingPublicTestSuite) TestRespond() {
 				reply, err := c.Request(s.ctx, "join.request", []byte("data"))
 				s.Require().NoError(err)
 				s.Equal([]byte("ok"), reply.Data)
+				s.NoError(<-responded)
 			},
 		},
 		{
@@ -229,18 +232,18 @@ func (s *MessagingPublicTestSuite) TestRespond() {
 				tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans))
 				srv := startServer(s.T(), &server.Options{Host: "127.0.0.1", Port: -1})
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host:           "127.0.0.1",
-					Port:           srv.Addr().(*net.TCPAddr).Port,
+					URLs:           []string{srv.ClientURL()},
 					Telemetry:      true,
 					TracerProvider: tp,
 				})
 				s.Require().NoError(c.Connect(s.ctx))
 				s.T().Cleanup(c.Close)
+				responded := make(chan error, 1)
 				_, err := c.Subscribe(
 					s.ctx,
 					"join.request",
 					func(ctx context.Context, msg *nats.Msg) {
-						s.NoError(c.Respond(ctx, msg, []byte("ok")))
+						responded <- c.Respond(ctx, msg, []byte("ok"))
 					},
 				)
 				s.Require().NoError(err)
@@ -249,6 +252,7 @@ func (s *MessagingPublicTestSuite) TestRespond() {
 				reply, err := c.Request(ctx, "join.request", nil)
 				req.End()
 				s.Require().NoError(err)
+				s.NoError(<-responded)
 
 				// The handler ends the span of the reply after the reply is sent.
 				respond := func() sdktrace.ReadOnlySpan {
@@ -580,8 +584,7 @@ func (s *MessagingPublicTestSuite) TestQueueSubscribe() {
 				members := make([]*client.Client, 2)
 				for i := range members {
 					members[i] = client.New(slog.New(slog.DiscardHandler), &client.Options{
-						Host: "127.0.0.1",
-						Port: srv.Addr().(*net.TCPAddr).Port,
+						URLs: []string{srv.ClientURL()},
 					})
 					s.Require().NoError(members[i].Connect(s.ctx))
 					s.T().Cleanup(members[i].Close)
@@ -732,8 +735,7 @@ func (s *MessagingPublicTestSuite) realClient(
 	c := client.New(
 		slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		&client.Options{
-			Host: "127.0.0.1",
-			Port: srv.Addr().(*net.TCPAddr).Port,
+			URLs: []string{srv.ClientURL()},
 		},
 	)
 	s.Require().NoError(c.Connect(context.Background()))

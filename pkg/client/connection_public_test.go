@@ -60,8 +60,7 @@ func (s *ConnectionPublicTestSuite) SetupTest() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
 	s.client = client.New(logger, &client.Options{
-		Host: "localhost",
-		Port: 4222,
+		URLs: []string{"nats://localhost:4222"},
 	})
 	s.client.NC = s.mockNATS
 	client.SetJetStream(s.client, s.mockJS)
@@ -382,14 +381,29 @@ func (s *ConnectionPublicTestSuite) TestConnection() {
 			name: "before Connect has only the configured URL",
 			validateFunc: func() {
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: 4222,
+					URLs: []string{"nats://127.0.0.1:4222"},
 				})
 
 				s.Equal(
 					client.Connection{Configured: []string{"nats://127.0.0.1:4222"}},
 					c.Connection(),
 				)
+			},
+		},
+		{
+			name: "before Connect has each URL of the list, with no user",
+			validateFunc: func() {
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{
+						"nats://alice:example-password@nats-1.example.com:4222",
+						"tls://nats-2.example.com:4222",
+					},
+				})
+
+				s.Equal(client.Connection{Configured: []string{
+					"nats://nats-1.example.com:4222",
+					"tls://nats-2.example.com:4222",
+				}}, c.Connection())
 			},
 		},
 		{
@@ -407,8 +421,7 @@ func (s *ConnectionPublicTestSuite) TestConnection() {
 					Port:       -1,
 				})
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: srv.Addr().(*net.TCPAddr).Port,
+					URLs: []string{srv.ClientURL()},
 				})
 				s.Require().NoError(c.Connect(context.Background()))
 
@@ -431,8 +444,7 @@ func (s *ConnectionPublicTestSuite) TestConnection() {
 			validateFunc: func() {
 				servers := startCluster(s.T(), "nats-1", "nats-2", "nats-3")
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host:      "127.0.0.1",
-					Port:      servers[1].Addr().(*net.TCPAddr).Port,
+					URLs:      []string{servers[1].ClientURL()},
 					Reconnect: client.ReconnectOptions{Wait: 10 * time.Millisecond},
 				})
 				s.Require().NoError(c.Connect(context.Background()))
@@ -464,8 +476,7 @@ func (s *ConnectionPublicTestSuite) TestConnection() {
 			name: "a token or a user and a password in a URL is in no field",
 			validateFunc: func() {
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "s3cret-token@192.0.2.1",
-					Port: 4222,
+					URLs: []string{"nats://s3cret-token@192.0.2.1:4222"},
 				})
 				c.NC = s.mockNATS
 				client.SetJetStream(c, s.mockJS)
@@ -505,8 +516,12 @@ func (s *ConnectionPublicTestSuite) TestConnection() {
 					Authorization: "s3cret-token",
 				})
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "s3cret-token@127.0.0.1",
-					Port: srv.Addr().(*net.TCPAddr).Port,
+					URLs: []string{
+						fmt.Sprintf(
+							"nats://s3cret-token@127.0.0.1:%d",
+							srv.Addr().(*net.TCPAddr).Port,
+						),
+					},
 				})
 				s.Require().NoError(c.Connect(context.Background()))
 				s.T().Cleanup(c.Close)
@@ -527,8 +542,7 @@ func (s *ConnectionPublicTestSuite) TestConnection() {
 					Password: "example-password",
 				})
 				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-					Host: "127.0.0.1",
-					Port: srv.Addr().(*net.TCPAddr).Port,
+					URLs: []string{srv.ClientURL()},
 					Auth: client.AuthOptions{
 						AuthType: client.UserPassAuth,
 						Username: "alice",
@@ -672,8 +686,7 @@ func connectJetStream(
 	})
 
 	c := client.New(slog.New(slog.DiscardHandler), &client.Options{
-		Host: "127.0.0.1",
-		Port: srv.Addr().(*net.TCPAddr).Port,
+		URLs: []string{srv.ClientURL()},
 	})
 	require.NoError(t, c.Connect(context.Background()))
 	t.Cleanup(c.Close)
