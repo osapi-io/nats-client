@@ -5,6 +5,10 @@ version: "2"
 
 run:
   timeout: 5m
+  # The integration tests build only with this tag. Without it, the lint
+  # does not read test/integration.
+  build-tags:
+    - integration
 
 linters:
   enable:
@@ -32,6 +36,70 @@ linters:
       forbid:
         - pattern: ^panic$
           msg: return an error; code that is not a test does not panic
+        - pattern: ^(regexp|template)\.Must.*$
+          msg: use pattern.New or handle the error; a Must helper panics
+        - pattern: ^Must[A-Z].*$
+          msg: return an error; a Must helper panics
+    staticcheck:
+      # The default set, and ST1003, which checks the case of an initialism
+      # in a name. The initialisms are staticcheck's default list, which
+      # golangci-lint can not inherit, and ARN, IO, LUN, NUMA and TPM, which
+      # the facts of gohai have.
+      checks:
+        - all
+        - -ST1000
+        - -ST1016
+        - -ST1020
+        - -ST1021
+        - -ST1022
+      initialisms:
+        - ACL
+        - AMQP
+        - API
+        - ARN
+        - ASCII
+        - CPU
+        - CSS
+        - DB
+        - DNS
+        - EOF
+        - GID
+        - GUID
+        - HTML
+        - HTTP
+        - HTTPS
+        - ID
+        - IO
+        - IP
+        - JSON
+        - LUN
+        - NUMA
+        - QPS
+        - RAM
+        - RPC
+        - RTP
+        - SIP
+        - SLA
+        - SMTP
+        - SQL
+        - SSH
+        - TCP
+        - TLS
+        - TPM
+        - TS
+        - TTL
+        - UDP
+        - UI
+        - UID
+        - URI
+        - URL
+        - UTF8
+        - UUID
+        - VM
+        - XML
+        - XMPP
+        - XSRF
+        - XSS
     goconst:
       # Declare a value that has a meaning one time (osapi-io/osapi#1923).
       # A test repeats its inputs, so tests are not checked.
@@ -96,6 +164,10 @@ formatters:
         - default
         - prefix(github.com/osapi-io/nats-client)
       custom-order: true
+  exclusions:
+    paths:
+      # Go shipped inside a JS package. Not ours, and not tracked in git.
+      - node_modules
 
 issues:
   # Defaults truncate: 50 findings per linter, and one per line.
