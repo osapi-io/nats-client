@@ -35,6 +35,7 @@ import (
 type ConnectWrapperPublicTestSuite struct {
 	suite.Suite
 
+	srv  *server.Server
 	url  string
 	conn *client.NATSConnWrapper
 }
@@ -46,6 +47,7 @@ func (s *ConnectWrapperPublicTestSuite) SetupSubTest() {
 	s.Require().True(srv.ReadyForConnections(5 * time.Second))
 	s.T().Cleanup(srv.Shutdown)
 
+	s.srv = srv
 	s.url = srv.ClientURL()
 	s.conn = &client.NATSConnWrapper{}
 	_, err = s.conn.Connect(s.url)
@@ -90,7 +92,7 @@ func (s *ConnectWrapperPublicTestSuite) TestConnect() {
 	}
 }
 
-func (s *ConnectWrapperPublicTestSuite) TestConnectedUrl() {
+func (s *ConnectWrapperPublicTestSuite) TestConnectedURLRedacted() {
 	tests := []struct {
 		name         string
 		conn         func() *client.NATSConnWrapper
@@ -114,7 +116,94 @@ func (s *ConnectWrapperPublicTestSuite) TestConnectedUrl() {
 
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
-			tc.validateFunc(tc.conn().ConnectedUrl())
+			tc.validateFunc(tc.conn().ConnectedURLRedacted())
+		})
+	}
+}
+
+func (s *ConnectWrapperPublicTestSuite) TestConnectedServerName() {
+	tests := []struct {
+		name         string
+		conn         func() *client.NATSConnWrapper
+		validateFunc func(got string)
+	}{
+		{
+			name: "returns the name of the server",
+			conn: func() *client.NATSConnWrapper { return s.conn },
+			validateFunc: func(got string) {
+				s.Equal(s.srv.Name(), got)
+			},
+		},
+		{
+			name: "is empty before Connect",
+			conn: func() *client.NATSConnWrapper { return &client.NATSConnWrapper{} },
+			validateFunc: func(got string) {
+				s.Empty(got)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			tc.validateFunc(tc.conn().ConnectedServerName())
+		})
+	}
+}
+
+func (s *ConnectWrapperPublicTestSuite) TestConnectedServerID() {
+	tests := []struct {
+		name         string
+		conn         func() *client.NATSConnWrapper
+		validateFunc func(got string)
+	}{
+		{
+			name: "returns the ID of the server",
+			conn: func() *client.NATSConnWrapper { return s.conn },
+			validateFunc: func(got string) {
+				s.Equal(s.srv.ID(), got)
+			},
+		},
+		{
+			name: "is empty before Connect",
+			conn: func() *client.NATSConnWrapper { return &client.NATSConnWrapper{} },
+			validateFunc: func(got string) {
+				s.Empty(got)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			tc.validateFunc(tc.conn().ConnectedServerID())
+		})
+	}
+}
+
+func (s *ConnectWrapperPublicTestSuite) TestConnectedAddr() {
+	tests := []struct {
+		name         string
+		conn         func() *client.NATSConnWrapper
+		validateFunc func(got string)
+	}{
+		{
+			name: "returns the address of the server",
+			conn: func() *client.NATSConnWrapper { return s.conn },
+			validateFunc: func(got string) {
+				s.Equal(s.srv.Addr().String(), got)
+			},
+		},
+		{
+			name: "is empty before Connect",
+			conn: func() *client.NATSConnWrapper { return &client.NATSConnWrapper{} },
+			validateFunc: func(got string) {
+				s.Empty(got)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			tc.validateFunc(tc.conn().ConnectedAddr())
 		})
 	}
 }
@@ -144,6 +233,26 @@ func (s *ConnectWrapperPublicTestSuite) TestConnectedServerVersion() {
 	for _, tc := range tests {
 		s.Run(tc.name, func() {
 			tc.validateFunc(tc.conn().ConnectedServerVersion())
+		})
+	}
+}
+
+func (s *ConnectWrapperPublicTestSuite) TestDiscoveredServers() {
+	tests := []struct {
+		name         string
+		validateFunc func(got []string)
+	}{
+		{
+			name: "is empty for a server with no cluster",
+			validateFunc: func(got []string) {
+				s.Empty(got)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, func() {
+			tc.validateFunc(s.conn.DiscoveredServers())
 		})
 	}
 }

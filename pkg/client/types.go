@@ -25,6 +25,7 @@ import (
 	"crypto/tls"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -127,6 +128,30 @@ type AuthOptions struct {
 	Token string
 }
 
+// Connection is the state of the connection of a Client, which
+// Client.Connection returns. No URL has a user or a password. Before
+// Connect, after Close and during a reconnect, the fields of the server are
+// empty.
+type Connection struct {
+	// Configured has each URL of the Options.
+	Configured []string
+	// URL is the URL of the server that the client is on.
+	URL string
+	// ServerName is the name of that server.
+	ServerName string
+	// ServerID is the ID of that server.
+	ServerID string
+	// Addr is the IP address and the port of that server.
+	Addr string
+	// Version is the version of that server.
+	Version string
+	// Known has the URLs of the other servers that the server announced, such
+	// as the other members of its cluster.
+	Known []string
+	// ReconnectedAt is the time of the last reconnect, zero before the first.
+	ReconnectedAt time.Time
+}
+
 // Client provides an implementation for interacting with an embedded NATS server.
 type Client struct {
 	logger *slog.Logger
@@ -156,4 +181,7 @@ type Client struct {
 	opts *Options
 	// keyPair is the nkey of NKeyAuth, which tests set in place of the file.
 	keyPair nkeys.KeyPair
+	// reconnectedAt is the time of the last reconnect, which the reconnect
+	// handler keeps, or nil before the first. nats.go keeps no time.
+	reconnectedAt atomic.Pointer[time.Time]
 }

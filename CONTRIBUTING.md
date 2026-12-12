@@ -60,12 +60,12 @@ just deps
 
 - **`pkg/client/`.** The public SDK. It is the only package that other programs
   import.
-  - `types.go`. `Client`, `Options`, `AuthOptions`, `AuthType`. Type
-    declarations only.
+  - `types.go`. `Client`, `Options`, `AuthOptions`, `AuthType`, `Connection`.
+    Type declarations only.
   - `client.go`. `New()`.
   - `connect.go`. `Connect()`, and the code that selects the auth type.
   - `connection.go`. Connection lifecycle and accessors: `Close()`,
-    `ConnectedURL()`, `ConnectedServerVersion()`.
+    `Connection()`, `JetStream()`.
   - `carrier.go`. The trace context in the headers of a NATS message.
   - `connect_wrapper.go`. `NATSConnector`, an interface in front of
     `*nats.Conn`. Tests use it to replace the connection.

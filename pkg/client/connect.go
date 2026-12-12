@@ -101,15 +101,11 @@ func (c *Client) beginConnect(
 		return nil, "", nil, ErrNoOptions
 	}
 
-	scheme := "nats"
-	if c.opts.TLS != nil {
-		scheme = "tls"
-	}
-	natsURL := scheme + "://" + net.JoinHostPort(c.opts.Host, strconv.Itoa(c.opts.Port))
+	natsURL := serverURL(c.opts)
 
 	c.logger.Debug(
 		"connecting to NATS server",
-		slog.String("url", natsURL),
+		slog.String("url", withoutUser(natsURL)),
 		slog.String("auth_type", c.getAuthTypeName()),
 		slog.String("client_name", c.opts.Name),
 	)
@@ -135,6 +131,19 @@ func (c *Client) beginConnect(
 	c.cancelDial = cancel
 
 	return dialCtx, natsURL, opts, nil
+}
+
+// serverURL is the URL of the server of opts. It has no user and no password:
+// the auth options of nats.go carry them.
+func serverURL(
+	opts *Options,
+) string {
+	scheme := "nats"
+	if opts.TLS != nil {
+		scheme = "tls"
+	}
+
+	return scheme + "://" + net.JoinHostPort(opts.Host, strconv.Itoa(opts.Port))
 }
 
 // authOptions returns the options of nats.go for the authentication of the
@@ -323,11 +332,17 @@ func (c *Client) disconnected(
 	c.logger.Warn("disconnected from NATS", slog.String("error", err.Error()))
 }
 
-// reconnected logs a connection that is up again.
+// reconnected logs a connection that is up again, and keeps its time for
+// Connection.
 func (c *Client) reconnected(
 	nc *nats.Conn,
 ) {
-	c.logger.Info("reconnected to NATS", slog.String("url", nc.ConnectedUrl()))
+	now := time.Now()
+	c.reconnectedAt.Store(&now)
+	c.logger.Info(
+		"reconnected to NATS",
+		slog.String("url", withoutUser(nc.ConnectedUrlRedacted())),
+	)
 }
 
 // closed logs the end of the connection: after Close, or after the last try of
