@@ -1,9 +1,9 @@
 # Messaging
 
 These methods publish messages, and give the messages of a subject or a consumer
-to a handler. `Publish` and `Consume` use JetStream. `PublishCore`, `Subscribe`
-and `QueueSubscribe` use core NATS. Core NATS does not keep a message. A message
-goes only to the subscribers that listen at that time.
+to a handler. `Publish` and `Consume` use JetStream. `PublishCore`, `Request`,
+`Subscribe` and `QueueSubscribe` use core NATS. Core NATS does not keep a
+message. A message goes only to the subscribers that listen at that time.
 
 ## Methods
 
@@ -11,6 +11,7 @@ goes only to the subscribers that listen at that time.
 | ----------------------------------------------- | --------------------------------------------------------------- |
 | `Publish(ctx, subject, data)`                   | Publish a message to a JetStream subject                        |
 | `PublishCore(ctx, subject, data)`               | Publish a message with core NATS                                |
+| `Request(ctx, subject, data)`                   | Send a request with core NATS and return the reply              |
 | `Subscribe(ctx, subject, handler)`              | Give each core NATS message on a subject to the handler         |
 | `QueueSubscribe(ctx, subject, queue, handler)`  | Give each message on a subject to one member of a queue group   |
 | `Consume(ctx, stream, consumer, handler, opts)` | Give each message of a durable consumer to the handler          |
@@ -70,6 +71,10 @@ _, err = c.QueueSubscribe(ctx, "enroll.request", "controllers",
   message also stops when `ctx` ends. Thus a shutdown does not wait for the pull
   request to expire. `Consume` returns only after each handler that it started
   has returned.
+- `Request` waits for the reply until the deadline of `ctx`. When `ctx` has no
+  deadline, it waits `DefaultRequestTimeout`, 15 s. A `Close` during the wait
+  ends the request with `nats.ErrConnectionClosed`. `Request` with a `ctx` that
+  ended sends nothing.
 - `QueueSubscribe` is `Subscribe` as a member of the queue group `queue`. NATS
   gives each message on the subject to one member of the group only. Thus each
   controller of a cluster can subscribe to a request subject, and only one
