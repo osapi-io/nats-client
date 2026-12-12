@@ -28,6 +28,7 @@ traces of the requests.
 | `nats.publish`       | Producer | `Publish`                              |
 | `nats.publish_core`  | Producer | `PublishCore`                          |
 | `nats.receive`       | Consumer | `Subscribe`, for each message          |
+| `nats.receive`       | Consumer | `QueueSubscribe`, for each message     |
 | `nats.process`       | Consumer | `Consume`, for each message            |
 
 Each span has `db.system.name` (`nats`), `db.operation.name`, and `db.namespace`
@@ -37,10 +38,10 @@ subject). The span of `StreamRead` (`stream.read`) has `nats.message.count`: its
 `count`, the maximum number of messages that the call reads.
 
 `Publish` and `PublishCore` put the trace context of their span in the headers
-of the message. `Subscribe` and `Consume` continue that trace. Thus the span of
-a handler is a child of the span of the publish. The client uses the global text
-map propagator for the headers. The application sets it, for example to
-`propagation.TraceContext{}`.
+of the message. `Subscribe`, `QueueSubscribe` and `Consume` continue that trace.
+Thus the span of a handler is a child of the span of the publish. The client
+uses the global text map propagator for the headers. The application sets it,
+for example to `propagation.TraceContext{}`.
 
 NATS header keys are case sensitive. The client writes each key as the
 propagator gives it, such as `traceparent`, and reads a key in any case. Thus

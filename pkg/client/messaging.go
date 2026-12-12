@@ -271,6 +271,39 @@ func (c *Client) Subscribe(
 	handler MsgHandler,
 ) (*nats.Subscription, error) {
 	c.logger.Debug("subscribing to subject", slog.String("subject", subject))
+
+	return c.subscribe(ctx, subject, func(nc NATSConnector) (*nats.Subscription, error) {
+		return nc.Subscribe(subject, c.handlerOf(ctx, handler))
+	})
+}
+
+// QueueSubscribe is Subscribe as a member of the queue group queue: NATS
+// gives each message on subject to one member of the group only, such as one
+// of the controllers of a cluster.
+func (c *Client) QueueSubscribe(
+	ctx context.Context,
+	subject string,
+	queue string,
+	handler MsgHandler,
+) (*nats.Subscription, error) {
+	c.logger.Debug(
+		"subscribing to subject in a queue group",
+		slog.String("subject", subject),
+		slog.String("queue", queue),
+	)
+
+	return c.subscribe(ctx, subject, func(nc NATSConnector) (*nats.Subscription, error) {
+		return nc.QueueSubscribe(subject, queue, c.handlerOf(ctx, handler))
+	})
+}
+
+// subscribe makes the subscription of Subscribe or QueueSubscribe with
+// subscribeOn, and unsubscribes it at the end of ctx.
+func (c *Client) subscribe(
+	ctx context.Context,
+	subject string,
+	subscribeOn func(NATSConnector) (*nats.Subscription, error),
+) (*nats.Subscription, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("failed to subscribe to %s: %w", subject, err)
 	}
@@ -278,7 +311,7 @@ func (c *Client) Subscribe(
 	var sub *nats.Subscription
 	err := c.withConn(func(nc NATSConnector) error {
 		var subErr error
-		sub, subErr = nc.Subscribe(subject, c.handlerOf(ctx, handler))
+		sub, subErr = subscribeOn(nc)
 		return subErr
 	})
 	if err != nil {
