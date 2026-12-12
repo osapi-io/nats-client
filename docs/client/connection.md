@@ -125,8 +125,8 @@ credential, and does not wait.
 ## Behavior to know
 
 - A call before `Connect`, or after `Close`, returns `ErrNotConnected`. This
-  includes `PublishCore`, `Subscribe` and `QueueSubscribe`. `ConnectedURL` and
-  `ConnectedServerVersion` return an empty string then.
+  includes `PublishCore`, `Request`, `Subscribe` and `QueueSubscribe`.
+  `ConnectedURL` and `ConnectedServerVersion` return an empty string then.
 - A call can run while another goroutine calls `Close` or `Connect`. It returns
   its result or `ErrNotConnected`.
 - A second `Connect` without a `Close` between returns `ErrConnected`. So does a
