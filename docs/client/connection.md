@@ -125,7 +125,7 @@ credential, and does not wait.
 ## Behavior to know
 
 - A call before `Connect`, or after `Close`, returns `ErrNotConnected`. This
-  includes `PublishCore` and `Subscribe`. `ConnectedURL` and
+  includes `PublishCore`, `Subscribe` and `QueueSubscribe`. `ConnectedURL` and
   `ConnectedServerVersion` return an empty string then.
 - A call can run while another goroutine calls `Close` or `Connect`. It returns
   its result or `ErrNotConnected`.
@@ -150,8 +150,8 @@ credential, and does not wait.
   in the same way.
 - `Connect` does not hold the lock of the client while it dials. Thus `Close`
   and the other calls do not wait for a dial.
-- The end of the ctx that `Subscribe` gets unsubscribes. `PublishCore` with a
-  ctx that ended publishes nothing.
+- The end of the ctx that `Subscribe` or `QueueSubscribe` gets unsubscribes.
+  `PublishCore` with a ctx that ended publishes nothing.
 - `JetStream` returns the JetStream API of the connection, for a call that the
   client does not wrap, or `ErrNotConnected`.
 - An IPv6 address in `Host` connects, such as `::1`.

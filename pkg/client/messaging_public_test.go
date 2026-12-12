@@ -35,6 +35,13 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/suite"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
+	"go.opentelemetry.io/otel/sdk/metric/metricdata"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/mock/gomock"
 
 	"github.com/osapi-io/nats-client/pkg/client"
@@ -449,6 +456,156 @@ func (s *MessagingPublicTestSuite) TestSubscribe() {
 					100*time.Millisecond,
 					10*time.Millisecond,
 				)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
+func (s *MessagingPublicTestSuite) TestQueueSubscribe() {
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "on a server each message reaches one member of the queue",
+			validateFunc: func() {
+				srv := startServer(s.T(), &server.Options{Host: "127.0.0.1", Port: -1})
+				members := make([]*client.Client, 2)
+				for i := range members {
+					members[i] = client.New(slog.New(slog.DiscardHandler), &client.Options{
+						Host: "127.0.0.1",
+						Port: srv.Addr().(*net.TCPAddr).Port,
+					})
+					s.Require().NoError(members[i].Connect(s.ctx))
+					s.T().Cleanup(members[i].Close)
+				}
+				before := srv.NumSubscriptions()
+
+				var mu sync.Mutex
+				got := map[string]int{}
+				for _, c := range members {
+					_, err := c.QueueSubscribe(s.ctx, "enroll.request", "controllers",
+						func(_ context.Context, msg *nats.Msg) {
+							mu.Lock()
+							defer mu.Unlock()
+							got[string(msg.Data)]++
+						})
+					s.Require().NoError(err)
+				}
+				// The server has the two members before the first message.
+				s.Eventually(func() bool {
+					return srv.NumSubscriptions() == before+2
+				}, time.Second, time.Millisecond)
+
+				const sent = 20
+				for i := range sent {
+					s.Require().NoError(
+						members[0].PublishCore(s.ctx, "enroll.request", fmt.Appendf(nil, "%d", i)),
+					)
+				}
+				total := func() int {
+					mu.Lock()
+					defer mu.Unlock()
+					n := 0
+					for _, count := range got {
+						n += count
+					}
+
+					return n
+				}
+				s.Eventually(func() bool { return total() == sent }, time.Second, time.Millisecond)
+				s.Never(
+					func() bool { return total() > sent },
+					100*time.Millisecond,
+					time.Millisecond,
+				)
+				mu.Lock()
+				defer mu.Unlock()
+				s.Len(got, sent)
+			},
+		},
+		{
+			name: "the end of ctx unsubscribes",
+			validateFunc: func() {
+				logs := &syncBuffer{}
+				c := s.realClient(logs)
+				ctx, cancel := context.WithCancel(s.ctx)
+
+				sub, err := c.QueueSubscribe(ctx, "x", "q", func(context.Context, *nats.Msg) {})
+				s.Require().NoError(err)
+				s.True(sub.IsValid())
+				cancel()
+
+				s.Eventually(func() bool { return !sub.IsValid() }, time.Second, time.Millisecond)
+				s.Contains(logs.String(), "unsubscribing at the end of ctx")
+			},
+		},
+		{
+			name: "a closed client refuses",
+			validateFunc: func() {
+				c := s.realClient(io.Discard)
+				c.Close()
+
+				_, err := c.QueueSubscribe(s.ctx, "x", "q", func(context.Context, *nats.Msg) {})
+				s.ErrorIs(err, client.ErrNotConnected)
+			},
+		},
+		{
+			name: "each message runs its handler in a consumer span that continues its trace",
+			validateFunc: func() {
+				previous := otel.GetTextMapPropagator()
+				otel.SetTextMapPropagator(propagation.TraceContext{})
+				defer otel.SetTextMapPropagator(previous)
+				spans := tracetest.NewSpanRecorder()
+				reader := sdkmetric.NewManualReader()
+				c := client.New(slog.Default(), &client.Options{
+					Telemetry:      true,
+					TracerProvider: sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(spans)),
+					MeterProvider:  sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)),
+				})
+				client.SetJetStream(c, s.js)
+				c.NC = s.nc
+
+				var deliver nats.MsgHandler
+				s.nc.EXPECT().
+					QueueSubscribe("enroll.request", "controllers", gomock.Any()).
+					DoAndReturn(func(_, _ string, h nats.MsgHandler) (*nats.Subscription, error) {
+						deliver = h
+						return &nats.Subscription{}, nil
+					})
+				var handled trace.SpanContext
+				_, err := c.QueueSubscribe(s.ctx, "enroll.request", "controllers",
+					func(ctx context.Context, _ *nats.Msg) {
+						handled = trace.SpanContextFromContext(ctx)
+					})
+				s.Require().NoError(err)
+				deliver(&nats.Msg{
+					Subject: "enroll.request",
+					Header:  nats.Header{"traceparent": {w3cTraceparent}},
+				})
+
+				ended := spans.Ended()
+				s.Require().Len(ended, 1)
+				s.Equal("nats.receive", ended[0].Name())
+				s.Equal(trace.SpanKindConsumer, ended[0].SpanKind())
+				s.Equal(
+					"4bf92f3577b34da6a3ce929d0e0e4736",
+					ended[0].SpanContext().TraceID().String(),
+				)
+				s.Equal("00f067aa0ba902b7", ended[0].Parent().SpanID().String())
+				s.Equal(ended[0].SpanContext().SpanID(), handled.SpanID())
+
+				var rm metricdata.ResourceMetrics
+				s.Require().NoError(reader.Collect(s.ctx, &rm))
+				s.Require().Len(rm.ScopeMetrics, 1)
+				points := rm.ScopeMetrics[0].Metrics[0].Data.(metricdata.Histogram[float64]).DataPoints
+				s.Require().Len(points, 1)
+				op, _ := points[0].Attributes.Value("db.operation.name")
+				s.Equal("nats.receive", op.AsString())
 			},
 		},
 	}

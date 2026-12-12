@@ -48,7 +48,7 @@ authentication types, and a reference for each feature.
 | Key-value buckets     | Create KV buckets, and read, write and delete keys    | [docs](docs/client/kv.md)          | [`kv.go`](pkg/client/kv.go)                   |
 | Object Store          | Store large blobs, which NATS divides into chunks     | [docs](docs/client/objectstore.md) | [`objectstore.go`](pkg/client/objectstore.go) |
 | Streams               | Create streams and consumers, and read a stream       | [docs](docs/client/stream.md)      | [`stream.go`](pkg/client/stream.go)           |
-| Messaging             | Publish, subscribe, and consume with a handler        | [docs](docs/client/messaging.md)   | [`messaging.go`](pkg/client/messaging.go)     |
+| Messaging             | Publish, subscribe, queue subscribe, and consume      | [docs](docs/client/messaging.md)   | [`messaging.go`](pkg/client/messaging.go)     |
 | Telemetry             | OpenTelemetry spans and metrics for each call to NATS | [docs](docs/client/telemetry.md)   | [`telemetry.go`](pkg/client/telemetry.go)     |
 
 ## 🧪 Examples
