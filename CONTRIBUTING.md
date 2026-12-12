@@ -72,7 +72,8 @@ just deps
   - `kv.go`. Key-value buckets and their keys.
   - `objectstore.go`. Object store buckets and their objects.
   - `stream.go`. Streams, durable consumers, and reads of a stream.
-  - `messaging.go`. `Publish()`, `PublishCore()`, `Subscribe()`, `Consume()`.
+  - `messaging.go`. Publish, request, subscribe to and consume messages, with
+    core NATS and with JetStream.
   - `telemetry.go`. OpenTelemetry spans and metrics, and `MessageContext()`.
   - `mocks/`. Generated mocks. See [Test doubles](#test-doubles).
 - **`examples/`.** Programs that you can run, one for each auth type and
