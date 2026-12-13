@@ -120,6 +120,9 @@ func (c *Client) beginConnect(
 	if c.opts.TLS != nil {
 		opts = append(opts, nats.Secure(c.opts.TLS))
 	}
+	if c.opts.InboxPrefix != "" {
+		opts = append(opts, nats.CustomInboxPrefix(c.opts.InboxPrefix))
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		opts = append(opts, nats.Timeout(max(time.Until(deadline), time.Millisecond)))
 	}
