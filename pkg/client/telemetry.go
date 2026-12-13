@@ -112,7 +112,9 @@ func newOp(
 // failed reports whether err is a failure of the call. A key, an object, a
 // message or a consumer that is not there is the answer of a read. A key that
 // exists, or a revision that is not the last one, is the answer of KVCreate
-// or KVUpdate: the compare that the caller asked for.
+// or KVUpdate: the compare that the caller asked for. A replicated bucket
+// answers a revision that is not the last one with the error code 10164,
+// which matches jetstream.ErrKeyRevisionMismatch and not ErrKeyExists.
 func failed(
 	err error,
 ) bool {
@@ -120,7 +122,8 @@ func failed(
 		!errors.Is(err, jetstream.ErrObjectNotFound) &&
 		!errors.Is(err, jetstream.ErrMsgNotFound) &&
 		!errors.Is(err, jetstream.ErrConsumerNotFound) &&
-		!errors.Is(err, jetstream.ErrKeyExists)
+		!errors.Is(err, jetstream.ErrKeyExists) &&
+		!errors.Is(err, jetstream.ErrKeyRevisionMismatch)
 }
 
 // errorType names the type of the innermost error of err, such as
