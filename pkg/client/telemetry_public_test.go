@@ -22,6 +22,7 @@ package client_test
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"testing"
 
@@ -324,6 +325,24 @@ func (s *TelemetryPublicTestSuite) TestErrors() {
 				ErrorCode:   jetstream.JSErrCodeStreamWrongLastSequence,
 				Description: "wrong last sequence: 3",
 			},
+		},
+		{
+			name: "a key that exists, on a replicated bucket, is the answer of a create",
+			err: fmt.Errorf("%w: %w", &jetstream.APIError{
+				Code:        400,
+				ErrorCode:   jetstream.JSErrCodeStreamWrongLastSequenceConstant,
+				Description: "wrong last sequence",
+			}, jetstream.ErrKeyExists),
+		},
+		{
+			// The error 10164 does not match jetstream.ErrKeyExists, which
+			// matches by the code 10071.
+			name: "a revision that is not the last, on a replicated bucket, is the answer of an update",
+			err: fmt.Errorf("%w: %w", &jetstream.APIError{
+				Code:        400,
+				ErrorCode:   jetstream.JSErrCodeStreamWrongLastSequenceConstant,
+				Description: "wrong last sequence",
+			}, jetstream.ErrKeyRevisionMismatch),
 		},
 	}
 

@@ -66,9 +66,11 @@ A key, an object, a message or a consumer that is not there is the answer of a
 read. A key that exists, or a revision that is not the last one, is the answer
 of `KVCreate` or `KVUpdate`: it is the compare that the caller asked for. Thus
 `jetstream.ErrKeyNotFound`, `jetstream.ErrObjectNotFound`,
-`jetstream.ErrMsgNotFound`, `jetstream.ErrConsumerNotFound` and
-`jetstream.ErrKeyExists` do not mark the span as an error, and do not add
-`error.type`. The caller gets the error.
+`jetstream.ErrMsgNotFound`, `jetstream.ErrConsumerNotFound`,
+`jetstream.ErrKeyExists` and `jetstream.ErrKeyRevisionMismatch` do not mark the
+span as an error, and do not add `error.type`. A replicated bucket answers a
+revision that is not the last one with the error code 10164, which matches only
+`jetstream.ErrKeyRevisionMismatch`. The caller gets the error.
 
 ## When the meter provider fails
 
