@@ -107,6 +107,20 @@ c := client.New(logger, &client.Options{
 `Options.Auth`, not in a URL. With `Options.TLS`, the client uses TLS with each
 server, also for a `nats://` URL.
 
+## The inbox
+
+`Options.InboxPrefix` starts the subject of each inbox of the connection: the
+reply subject of each request, and each inbox that nats.go makes. Empty keeps
+the prefix of nats.go, `_INBOX`. Give a prefix with no wildcard and no dot at
+its end. A server can then let each user subscribe to its own inbox only:
+
+```go
+c := client.New(logger, &client.Options{
+    URLs:        []string{"nats://nats.example.com:4222"},
+    InboxPrefix: "_INBOX_agent_web-01",
+})
+```
+
 ## When the connection drops
 
 The client tries to connect again, forever by default, `DefaultReconnectWait` (2

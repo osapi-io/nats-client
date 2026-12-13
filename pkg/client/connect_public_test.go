@@ -98,7 +98,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			DoAndReturn(func(u string, natsOpts ...nats.Option) (*nats.Conn, error) {
 				got.Url = u
 				for _, o := range natsOpts {
-					s.Require().NoError(o(got))
+					s.NoError(o(got))
 				}
 
 				return &nats.Conn{}, nil
@@ -271,11 +271,11 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 						natsOpts := &nats.Options{}
 						for _, opt := range opts {
 							err := opt(natsOpts)
-							require.NoError(s.T(), err)
+							s.NoError(err)
 						}
 						sig, sigErr := natsOpts.SignatureCB([]byte("test-nonce"))
-						require.NoError(s.T(), sigErr)
-						require.Equal(s.T(), []byte("signed-data"), sig)
+						s.NoError(sigErr)
+						s.Equal([]byte("signed-data"), sig)
 						return &nats.Conn{}, nil
 					}).
 					Times(1)
@@ -537,7 +537,7 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 					Connect(gomock.Any(), gomock.Any()).
 					DoAndReturn(func(_ string, natsOpts ...nats.Option) (*nats.Conn, error) {
 						for _, o := range natsOpts {
-							s.Require().NoError(o(got))
+							s.NoError(o(got))
 						}
 
 						return &nats.Conn{}, nil
@@ -832,6 +832,26 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			validateFunc: func(_ *client.Client, err error, got nats.Options) {
 				s.Require().NoError(err)
 				s.Equal("nats://nats.example:4222", got.Url)
+			},
+		},
+		{
+			name: "an inbox prefix starts the subject of each inbox",
+			opts: &client.Options{
+				URLs: []string{"nats://localhost:4222"}, InboxPrefix: "_INBOX_agent_u1",
+			},
+			mockSetup: capture,
+			validateFunc: func(_ *client.Client, err error, got nats.Options) {
+				s.Require().NoError(err)
+				s.Equal("_INBOX_agent_u1", got.InboxPrefix)
+			},
+		},
+		{
+			name:      "no inbox prefix keeps the prefix of nats.go",
+			opts:      &client.Options{URLs: []string{"nats://localhost:4222"}},
+			mockSetup: capture,
+			validateFunc: func(_ *client.Client, err error, got nats.Options) {
+				s.Require().NoError(err)
+				s.Empty(got.InboxPrefix)
 			},
 		},
 		{

@@ -84,6 +84,11 @@ type Options struct {
 	// Reconnect is what the client does when the connection drops. Its zero
 	// value tries again forever, DefaultReconnectWait apart.
 	Reconnect ReconnectOptions
+	// InboxPrefix starts the subject of each inbox of the connection: the
+	// reply subject of each request, and each subject that nats.go makes
+	// with NewInbox. It has no wildcard and no dot at its end. Empty keeps
+	// the prefix of nats.go, _INBOX.
+	InboxPrefix string
 }
 
 // ReconnectOptions is the reconnect policy of a Client. The client logs each
