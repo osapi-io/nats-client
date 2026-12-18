@@ -13,6 +13,7 @@ import (
 	io "io"
 	reflect "reflect"
 
+	nkeys "github.com/nats-io/nkeys"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -38,6 +39,35 @@ func NewMockKeyPair(ctrl *gomock.Controller) *MockKeyPair {
 // EXPECT returns an object that allows the caller to indicate expected use.
 func (m *MockKeyPair) EXPECT() *MockKeyPairMockRecorder {
 	return m.recorder
+}
+
+// Algorithm mocks base method.
+func (m *MockKeyPair) Algorithm() nkeys.Alg {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Algorithm")
+	ret0, _ := ret[0].(nkeys.Alg)
+	return ret0
+}
+
+// Algorithm indicates an expected call of Algorithm.
+func (mr *MockKeyPairMockRecorder) Algorithm() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Algorithm", reflect.TypeOf((*MockKeyPair)(nil).Algorithm))
+}
+
+// ID mocks base method.
+func (m *MockKeyPair) ID() (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ID")
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ID indicates an expected call of ID.
+func (mr *MockKeyPairMockRecorder) ID() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ID", reflect.TypeOf((*MockKeyPair)(nil).ID))
 }
 
 // Open mocks base method.
@@ -145,6 +175,21 @@ func (mr *MockKeyPairMockRecorder) Sign(input any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Sign", reflect.TypeOf((*MockKeyPair)(nil).Sign), input)
 }
 
+// SignWithContext mocks base method.
+func (m *MockKeyPair) SignWithContext(input []byte, context string) ([]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SignWithContext", input, context)
+	ret0, _ := ret[0].([]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SignWithContext indicates an expected call of SignWithContext.
+func (mr *MockKeyPairMockRecorder) SignWithContext(input, context any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SignWithContext", reflect.TypeOf((*MockKeyPair)(nil).SignWithContext), input, context)
+}
+
 // Verify mocks base method.
 func (m *MockKeyPair) Verify(input, sig []byte) error {
 	m.ctrl.T.Helper()
@@ -157,6 +202,20 @@ func (m *MockKeyPair) Verify(input, sig []byte) error {
 func (mr *MockKeyPairMockRecorder) Verify(input, sig any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Verify", reflect.TypeOf((*MockKeyPair)(nil).Verify), input, sig)
+}
+
+// VerifyWithContext mocks base method.
+func (m *MockKeyPair) VerifyWithContext(input, sig []byte, context string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "VerifyWithContext", input, sig, context)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// VerifyWithContext indicates an expected call of VerifyWithContext.
+func (mr *MockKeyPairMockRecorder) VerifyWithContext(input, sig, context any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "VerifyWithContext", reflect.TypeOf((*MockKeyPair)(nil).VerifyWithContext), input, sig, context)
 }
 
 // Wipe mocks base method.
