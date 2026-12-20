@@ -103,9 +103,27 @@ c := client.New(logger, &client.Options{
 })
 ```
 
-`Connect` refuses an empty list with `ErrNoURLs`. Give the credentials in
-`Options.Auth`, not in a URL. With `Options.TLS`, the client uses TLS with each
-server, also for a `nats://` URL.
+`Connect` refuses an empty list with `ErrNoURLs`, unless
+`Options.InProcessServer` is set. Give the credentials in `Options.Auth`, not in
+a URL. With `Options.TLS`, the client uses TLS with each server, also for a
+`nats://` URL.
+
+## A server in the process
+
+`Options.InProcessServer` connects to a server in the same process, in memory,
+in place of `Options.URLs`. Use it for a server with no listener, such as a
+nats-server with `DontListen`:
+
+```go
+c := client.New(logger, &client.Options{
+    InProcessServer: srv,
+    Auth: client.AuthOptions{
+        AuthType: client.UserPassAuth,
+        Username: "osapi",
+        Password: "secret",
+    },
+})
+```
 
 ## The inbox
 
@@ -182,7 +200,7 @@ members of its cluster, not their names.
   `Connect` while a first `Connect` dials.
 - `Connect` on a client that `New` made with nil options returns `ErrNoOptions`.
   A nil logger in `New` is `slog.Default()`. `Connect` with no URL in
-  `Options.URLs` returns `ErrNoURLs`.
+  `Options.URLs` and no `Options.InProcessServer` returns `ErrNoURLs`.
 - When JetStream fails to start, `Connect` closes the connection that it made,
   so that the connection does not keep reconnecting.
 - `Close` forgets the handle of each bucket and stream. A bucket or a stream

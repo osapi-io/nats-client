@@ -778,6 +778,21 @@ func (s *ConnectPublicTestSuite) TestConnect() {
 			},
 		},
 		{
+			name: "an in-process server with no listener connects in memory, with no URL",
+			client: func() *client.Client {
+				srv := startServer(s.T(), &server.Options{ServerName: "nats-mem", DontListen: true})
+
+				return client.New(slog.New(slog.DiscardHandler), &client.Options{
+					InProcessServer: srv,
+				})
+			},
+			validateFunc: func(c *client.Client, err error, _ nats.Options) {
+				s.Require().NoError(err)
+				s.Equal("nats-mem", c.Connection().ServerName)
+				c.Close()
+			},
+		},
+		{
 			name: "with a list of three where one server runs, connects to the one that runs",
 			client: func() *client.Client {
 				srv := startServer(s.T(), &server.Options{Host: "127.0.0.1", Port: -1})
