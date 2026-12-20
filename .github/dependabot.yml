@@ -25,6 +25,14 @@ updates:
     cooldown:
       default-days: 7
       semver-major-days: 14
+    ignore:
+      # natscli 0.5.2, a tool of this repository, requires the active
+      # antithesis-sdk-go v0.9.0. Go then takes it for each user of this
+      # module in place of the no-op version that nats-server pins, and their
+      # binary has a test SDK in it.
+      - dependency-name: "github.com/nats-io/natscli"
+        versions: ["0.5.2"]
+      - dependency-name: "github.com/antithesishq/antithesis-sdk-go"
     groups:
       go-modules:
         group-by: dependency-name
