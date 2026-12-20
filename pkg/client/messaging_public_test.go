@@ -721,6 +721,120 @@ func (s *MessagingPublicTestSuite) TestQueueSubscribe() {
 	}
 }
 
+func (s *MessagingPublicTestSuite) TestRefusal() {
+	// refusing gives a client of a server whose user may subscribe to the
+	// subjects of allowed only.
+	refusing := func(allowed ...string) *client.Client {
+		srv := startServer(s.T(), &server.Options{
+			Host: "127.0.0.1", Port: -1,
+			Users: []*server.User{{
+				Username: "agent", Password: "pass",
+				Permissions: &server.Permissions{
+					Publish:   &server.SubjectPermission{Allow: []string{"_INBOX.>"}},
+					Subscribe: &server.SubjectPermission{Allow: allowed},
+				},
+			}},
+		})
+		c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+			URLs: []string{srv.ClientURL()},
+			Auth: client.AuthOptions{
+				AuthType: client.UserPassAuth, Username: "agent", Password: "pass",
+			},
+		})
+		s.Require().NoError(c.Connect(s.ctx))
+		s.T().Cleanup(c.Close)
+
+		return c
+	}
+	handler := func(context.Context, *nats.Msg) {}
+
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "a subject that the server refuses gives the refusal",
+			validateFunc: func() {
+				c := refusing("enroll.>")
+				sub, err := c.Subscribe(s.ctx, "jobs.rotate", handler)
+				s.Require().NoError(err)
+
+				s.Eventually(func() bool { return c.Refusal("jobs.rotate") != nil },
+					5*time.Second, time.Millisecond)
+				s.Require().ErrorIs(c.Refusal("jobs.rotate"), nats.ErrPermissionViolation)
+				s.ErrorContains(c.Refusal("jobs.rotate"), "jobs.rotate")
+				s.True(sub.IsValid())
+				s.NoError(c.Refusal("enroll.request"))
+			},
+		},
+		{
+			name: "a subject of a queue group gives the refusal too",
+			validateFunc: func() {
+				c := refusing("enroll.>")
+				_, err := c.QueueSubscribe(s.ctx, "jobs.rotate", "controllers", handler)
+				s.Require().NoError(err)
+
+				s.Eventually(func() bool { return c.Refusal("jobs.rotate") != nil },
+					5*time.Second, time.Millisecond)
+			},
+		},
+		{
+			name: "a subject that the server permits has no refusal",
+			validateFunc: func() {
+				c := refusing("enroll.>")
+				_, err := c.Subscribe(s.ctx, "enroll.request", handler)
+				s.Require().NoError(err)
+				// The refusal of the second subject arrives after each answer to
+				// the first.
+				_, err = c.Subscribe(s.ctx, "jobs.rotate", handler)
+				s.Require().NoError(err)
+
+				s.Eventually(func() bool { return c.Refusal("jobs.rotate") != nil },
+					5*time.Second, time.Millisecond)
+				s.NoError(c.Refusal("enroll.request"))
+			},
+		},
+		{
+			name: "the next subscribe forgets the refusal",
+			validateFunc: func() {
+				var refuse nats.ErrHandler
+				s.nc.EXPECT().Connect(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ string, opts ...nats.Option) (*nats.Conn, error) {
+						var o nats.Options
+						for _, opt := range opts {
+							s.Require().NoError(opt(&o))
+						}
+						refuse = o.AsyncErrorCB
+
+						return &nats.Conn{}, nil
+					})
+				s.nc.EXPECT().Subscribe("jobs.rotate", gomock.Any()).
+					Return(&nats.Subscription{}, nil)
+				c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{"nats://192.0.2.1:4222"},
+				})
+				c.NC = s.nc
+				s.Require().NoError(c.Connect(s.ctx))
+				refuse(nil, nil, fmt.Errorf("%w: Permissions Violation for Subscription to %q",
+					nats.ErrPermissionViolation, "jobs.rotate"))
+				s.Require().Error(c.Refusal("jobs.rotate"))
+
+				_, err := c.Subscribe(s.ctx, "jobs.rotate", handler)
+				s.Require().NoError(err)
+				s.NoError(c.Refusal("jobs.rotate"))
+				// The refusal of a publish is not one of a subscription.
+				refuse(nil, nil, fmt.Errorf("%w: Permissions Violation for Publish to %q",
+					nats.ErrPermissionViolation, "jobs.rotate"))
+				s.NoError(c.Refusal("jobs.rotate"))
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
 // realClient is a client that is connected to a NATS server that runs for
 // the test.
 func (s *MessagingPublicTestSuite) realClient(

@@ -351,12 +351,16 @@ func (c *Client) closed(
 }
 
 // asyncError logs an error that the server sent outside a call, such as a
-// permissions violation or a slow consumer.
+// permissions violation or a slow consumer, and keeps the refusal of a
+// subscription for Refusal.
 func (c *Client) asyncError(
 	_ *nats.Conn,
 	sub *nats.Subscription,
 	err error,
 ) {
+	if subject, ok := refusedSubject(err); ok {
+		c.refusals.Store(subject, err)
+	}
 	attrs := []any{slog.String("error", err.Error())}
 	if sub != nil {
 		attrs = append(attrs, slog.String("subject", sub.Subject))

@@ -191,4 +191,7 @@ type Client struct {
 	// reconnectedAt is the time of the last reconnect, which the reconnect
 	// handler keeps, or nil before the first. nats.go keeps no time.
 	reconnectedAt atomic.Pointer[time.Time]
+	// refusals holds the error of each subject whose subscription the server
+	// refused since the last subscribe to it, by subject.
+	refusals sync.Map
 }
