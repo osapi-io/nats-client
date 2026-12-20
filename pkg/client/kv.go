@@ -193,6 +193,25 @@ func (c *Client) KVDelete(
 		})
 }
 
+// KVDeleteRevision deletes key from bucket only when the key is at revision,
+// which KVGet gave. A key that changed since then stays, and the error is
+// jetstream.ErrKeyRevisionMismatch. NATS takes revision 0 as any revision.
+func (c *Client) KVDeleteRevision(
+	ctx context.Context,
+	bucket string,
+	key string,
+	revision uint64,
+) error {
+	return observeErr(ctx, c.tel, newOp("kv.delete", bucket, keyAttr(key)),
+		func(ctx context.Context) error {
+			_, err := onKV(ctx, c, bucket, func(kv jetstream.KeyValue) (struct{}, error) {
+				return struct{}{}, kv.Delete(ctx, key, jetstream.LastRevision(revision))
+			})
+
+			return err
+		})
+}
+
 // ErrWatchStopped is the error of a KVKeys whose watch stopped before NATS
 // sent the end of the keys, such as when the connection dropped. The list is
 // not complete, so KVKeys returns no keys with it.

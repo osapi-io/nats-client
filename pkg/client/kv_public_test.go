@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/suite"
@@ -373,6 +374,69 @@ func (s *KVPublicTestSuite) TestKVDelete() {
 
 				s.ErrorIs(s.client.KVDelete(s.ctx, "b", "k"), nats.ErrConnectionClosed)
 				s.NoError(s.client.KVDelete(s.ctx, "b", "k"))
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
+func (s *KVPublicTestSuite) TestKVDeleteRevision() {
+	// stored is a client of a server that has the bucket "b", and the revision
+	// of the key "k" in it.
+	stored := func() (*client.Client, uint64) {
+		srv := startServer(s.T(), &server.Options{
+			Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: s.T().TempDir(),
+		})
+		c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+			URLs: []string{srv.ClientURL()},
+		})
+		s.Require().NoError(c.Connect(s.ctx))
+		s.T().Cleanup(c.Close)
+		s.Require().NoError(c.KVCreateOrUpdate(s.ctx, jetstream.KeyValueConfig{Bucket: "b"}))
+		revision, err := c.KVPut(s.ctx, "b", "k", []byte("v"))
+		s.Require().NoError(err)
+
+		return c, revision
+	}
+
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "deletes a key that is at the revision",
+			validateFunc: func() {
+				c, revision := stored()
+
+				s.Require().NoError(c.KVDeleteRevision(s.ctx, "b", "k", revision))
+				_, err := c.KVGet(s.ctx, "b", "k")
+				s.ErrorIs(err, jetstream.ErrKeyNotFound)
+			},
+		},
+		{
+			name: "keeps a key that changed after the revision",
+			validateFunc: func() {
+				c, revision := stored()
+				_, err := c.KVPut(s.ctx, "b", "k", []byte("changed"))
+				s.Require().NoError(err)
+
+				err = c.KVDeleteRevision(s.ctx, "b", "k", revision)
+				s.Require().ErrorIs(err, jetstream.ErrKeyRevisionMismatch)
+				entry, err := c.KVGet(s.ctx, "b", "k")
+				s.Require().NoError(err)
+				s.Equal([]byte("changed"), entry.Value())
+			},
+		},
+		{
+			name: "returns the error of the bucket",
+			validateFunc: func() {
+				s.open()
+				s.kv.EXPECT().Delete(gomock.Any(), "k", gomock.Any()).Return(errBoom)
+
+				s.ErrorIs(s.client.KVDeleteRevision(s.ctx, "b", "k", 3), errBoom)
 			},
 		},
 	}
