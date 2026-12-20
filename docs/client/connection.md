@@ -141,7 +141,8 @@ c := client.New(logger, &client.Options{
 ```
 
 The client logs each drop, each reconnect, the close of the connection and each
-error that the server sends, such as a permissions violation, with its logger. A
+error that the server sends, such as a permissions violation, with its logger.
+`Refusal` also gives a refused subscription ([Messaging](messaging.md)). A
 credentials file is read again at each reconnect. Thus a renewed file is used at
 the next reconnect. `Creds` in memory is read at each reconnect too, so keep it
 while the client is connected.

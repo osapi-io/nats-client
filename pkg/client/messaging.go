@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -336,6 +337,8 @@ func (c *Client) subscribe(
 
 	var sub *nats.Subscription
 	err := c.withConn(func(nc NATSConnector) error {
+		// Refusal tells of this subscribe, not of one before it.
+		c.refusals.Delete(subject)
 		var subErr error
 		sub, subErr = subscribeOn(nc)
 		return subErr
@@ -362,6 +365,43 @@ func (c *Client) subscribe(
 	})
 
 	return sub, nil
+}
+
+// Refusal is why the server refused the last Subscribe or QueueSubscribe to
+// subject, or nil when it did not. NATS checks the permission of a
+// subscription after the subscribe returned, and the subscription then still
+// looks valid: no message comes. A refusal arrives some time after the
+// subscribe, so a caller that keeps a subscription asks again from time to
+// time. The next subscribe to subject forgets it.
+func (c *Client) Refusal(
+	subject string,
+) error {
+	if v, ok := c.refusals.Load(subject); ok {
+		err, _ := v.(error)
+
+		return fmt.Errorf("the server refused the subscription to %s: %w", subject, err)
+	}
+
+	return nil
+}
+
+// refusedSubject is the subject of the subscription that err, an async error
+// of the server, refuses. nats.go gives it only in the text, such as
+// Permissions Violation for Subscription to "jobs.x" using queue "q".
+func refusedSubject(
+	err error,
+) (string, bool) {
+	if !errors.Is(err, nats.ErrPermissionViolation) {
+		return "", false
+	}
+	_, rest, ok := strings.Cut(err.Error(), `Subscription to "`)
+	if !ok {
+		return "", false
+	}
+
+	subject, _, ok := strings.Cut(rest, `"`)
+
+	return subject, ok
 }
 
 // handlerOf is the core NATS handler that runs handler for each message, in

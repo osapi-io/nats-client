@@ -15,6 +15,7 @@ keep a message. A message goes only to the subscribers that listen at that time.
 | `Respond(ctx, msg, data)`                       | Send data as the reply to the request `msg`                     |
 | `Subscribe(ctx, subject, handler)`              | Give each core NATS message on a subject to the handler         |
 | `QueueSubscribe(ctx, subject, queue, handler)`  | Give each message on a subject to one member of a queue group   |
+| `Refusal(subject)`                              | Return why the server refused the last subscribe to a subject   |
 | `Consume(ctx, stream, consumer, handler, opts)` | Give each message of a durable consumer to the handler          |
 | `MessageContext(ctx, header)`                   | Return `ctx` with the trace context of the headers of a message |
 
@@ -90,5 +91,11 @@ _, err = c.QueueSubscribe(ctx, "enroll.request", "controllers",
   unsubscribes. An unsubscribe by hand also stops the watch of `ctx`, through
   the closed handler of the subscription. A caller that sets its own closed
   handler replaces that one, and the watch then lasts until `ctx` ends.
+- NATS checks the permission of a subscription after `Subscribe` returned. A
+  subscription that the server refuses still looks valid, and gets no message.
+  `Refusal(subject)` returns the error of the server, which wraps
+  `nats.ErrPermissionViolation`, or nil. The error arrives some time after the
+  subscribe, so ask from time to time. The next `Subscribe` or `QueueSubscribe`
+  to the subject forgets it.
 - A `Publish` on a client that is not connected has its span and its metric, as
   the other calls do.
