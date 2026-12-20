@@ -36,6 +36,11 @@ err = c.ObjectDelete(ctx, "file-objects", "nginx.conf")
 
 - An object that is not there makes `ObjectGetBytes` and `ObjectInfo` return
   `jetstream.ErrObjectNotFound`.
+- `ObjectGetBytes` asks the server for 8 chunks at a time, which is 1 MiB with
+  the default chunk size. Thus a slow link does not make the server keep a large
+  part of the object in its memory. Give `ctx` a deadline. A read that gets no
+  chunk ends with the error of `ctx`. If the bucket or JetStream goes during the
+  read, the read ends 20 seconds or less after `ctx`.
 - A bucket with no objects makes `ObjectList` return an empty list, not an
   error. This agrees with `KVKeys`.
 - A bucket with a different storage type stays as it is, as with
