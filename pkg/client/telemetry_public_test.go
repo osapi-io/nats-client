@@ -202,7 +202,7 @@ func (s *TelemetryPublicTestSuite) TestCalls() {
 			validateFunc: func() {
 				store := mocks.NewMockObjectStore(s.ctrl)
 				s.js.EXPECT().ObjectStore(gomock.Any(), "files").Return(store, nil)
-				store.EXPECT().GetBytes(gomock.Any(), "a.conf").Return([]byte("x"), nil)
+				store.EXPECT().GetInfo(gomock.Any(), "a.conf").Return(&jetstream.ObjectInfo{}, nil)
 
 				ctx, req := s.request()
 				_, err := s.client.ObjectGetBytes(ctx, "files", "a.conf")

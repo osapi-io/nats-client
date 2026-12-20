@@ -21,14 +21,30 @@
 package client
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/attribute"
+)
+
+const (
+	// objectChunks is how many chunks of an object ObjectGetBytes asks the
+	// server for at a time: 1 MiB, with the default chunk of 128 KiB. A slow
+	// link carries that in the 10 seconds that the server waits for a write.
+	objectChunks = 8
+	// objectConsumerIdle is how long the server keeps the consumer of a read
+	// that ended.
+	objectConsumerIdle = 30 * time.Second
+	// objectPrealloc is the most memory that the size of an object reserves
+	// before its content comes, so a size that is not possible does not panic.
+	objectPrealloc = 128 << 20
 )
 
 // objectAttr is the attribute of the name of an object, on its span only.
@@ -148,7 +164,8 @@ func (c *Client) ObjectPutBytes(
 }
 
 // ObjectGetBytes returns the content of the object name in bucket. An object
-// that is not there returns jetstream.ErrObjectNotFound.
+// that is not there returns jetstream.ErrObjectNotFound. It pulls the chunks
+// of the object, objectChunks at a time.
 func (c *Client) ObjectGetBytes(
 	ctx context.Context,
 	bucket string,
@@ -156,10 +173,74 @@ func (c *Client) ObjectGetBytes(
 ) ([]byte, error) {
 	return observe(ctx, c.tel, newOp("objectstore.get", bucket, objectAttr(name)),
 		func(ctx context.Context) ([]byte, error) {
+			js, err := c.JetStream()
+			if err != nil {
+				return nil, err
+			}
+
 			return onObjectStore(ctx, c, bucket, func(store jetstream.ObjectStore) ([]byte, error) {
-				return store.GetBytes(ctx, name)
+				return pullObject(ctx, js, store, bucket, name)
 			})
 		})
+}
+
+// pullObject returns the content of the object name of store, which it checks
+// against its digest.
+//
+// The Get of store has the server push the object, with up to 32 MiB in the
+// memory of the server for each read. A slow link does not carry that in time,
+// so the server drops the connection, and the read starts again.
+func pullObject(
+	ctx context.Context,
+	js jetstream.JetStream,
+	store jetstream.ObjectStore,
+	bucket string,
+	name string,
+) ([]byte, error) {
+	info, err := store.GetInfo(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Opts != nil && info.Opts.Link != nil {
+		// The Get of store follows a link to its object.
+		return store.GetBytes(ctx, name)
+	}
+	if info.Size == 0 {
+		return nil, nil
+	}
+
+	consumer, err := js.OrderedConsumer(ctx, "OBJ_"+bucket, jetstream.OrderedConsumerConfig{
+		FilterSubjects:    []string{"$O." + bucket + ".C." + info.NUID},
+		InactiveThreshold: objectConsumerIdle,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read the chunks of object %s: %w", name, err)
+	}
+	chunks, err := consumer.Messages(jetstream.PullMaxMessages(objectChunks))
+	if err != nil {
+		return nil, fmt.Errorf("read the chunks of object %s: %w", name, err)
+	}
+	defer chunks.Stop()
+	// Next makes the consumer again when its stream does not answer. It tries
+	// that without a limit, and only Stop ends it.
+	stop := context.AfterFunc(ctx, chunks.Stop)
+	defer stop()
+
+	content := make([]byte, 0, min(info.Size, objectPrealloc))
+	for range info.Chunks {
+		chunk, err := chunks.Next(jetstream.NextContext(ctx))
+		if err != nil {
+			return nil, fmt.Errorf("read the chunks of object %s: %w", name, cmp.Or(ctx.Err(), err))
+		}
+		content = append(content, chunk.Data()...)
+	}
+	sum := sha256.New()
+	sum.Write(content)
+	if jetstream.GetObjectDigestValue(sum) != info.Digest {
+		return nil, jetstream.ErrDigestMismatch
+	}
+
+	return content, nil
 }
 
 // ObjectInfo returns the information of the object name in bucket, such as

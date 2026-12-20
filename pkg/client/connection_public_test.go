@@ -213,6 +213,11 @@ func (s *ConnectionPublicTestSuite) TestNotConnected() {
 			validateFunc: func(err error) { s.ErrorIs(err, client.ErrNotConnected) },
 		},
 		{
+			name:         "ObjectInfo",
+			call:         func() error { _, err := s.client.ObjectInfo(ctx, "b", "o"); return err },
+			validateFunc: func(err error) { s.ErrorIs(err, client.ErrNotConnected) },
+		},
+		{
 			name:         "ObjectGetBytes",
 			call:         func() error { _, err := s.client.ObjectGetBytes(ctx, "b", "o"); return err },
 			validateFunc: func(err error) { s.ErrorIs(err, client.ErrNotConnected) },
@@ -275,17 +280,16 @@ func (s *ConnectionPublicTestSuite) TestGoneHandle() {
 				store := mocks.NewMockObjectStore(s.mockCtrl)
 				gomock.InOrder(
 					store.EXPECT().
-						GetBytes(gomock.Any(), "o").
+						GetInfo(gomock.Any(), "o").
 						Return(nil, jetstream.ErrBucketNotFound),
-					store.EXPECT().GetBytes(gomock.Any(), "o").Return([]byte("x"), nil),
+					store.EXPECT().GetInfo(gomock.Any(), "o").Return(&jetstream.ObjectInfo{}, nil),
 				)
 				s.mockJS.EXPECT().ObjectStore(gomock.Any(), "b").Return(store, nil).Times(2)
 
 				_, err := s.client.ObjectGetBytes(ctx, "b", "o")
 				s.ErrorIs(err, jetstream.ErrBucketNotFound)
-				got, err := s.client.ObjectGetBytes(ctx, "b", "o")
-				s.Require().NoError(err)
-				s.Equal([]byte("x"), got)
+				_, err = s.client.ObjectGetBytes(ctx, "b", "o")
+				s.NoError(err)
 			},
 		},
 		{
