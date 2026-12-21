@@ -41,7 +41,8 @@ var ErrConnected = errors.New("already connected: call Close first")
 // options.
 var ErrNoOptions = errors.New("no options: give New the options of the connection")
 
-// ErrNoURLs is the error of a Connect with no URL in Options.URLs.
+// ErrNoURLs is the error of a Connect with no URL in Options.URLs and no
+// Options.InProcessServer.
 var ErrNoURLs = errors.New("no URLs: give Options.URLs the servers of the connection")
 
 // GetJetStream is a public variable function wrapping jetstream.New.
@@ -102,7 +103,7 @@ func (c *Client) beginConnect(
 	if c.opts == nil {
 		return nil, "", nil, ErrNoOptions
 	}
-	if len(c.opts.URLs) == 0 {
+	if len(c.opts.URLs) == 0 && c.opts.InProcessServer == nil {
 		return nil, "", nil, ErrNoURLs
 	}
 
@@ -122,6 +123,9 @@ func (c *Client) beginConnect(
 	}
 	if c.opts.InboxPrefix != "" {
 		opts = append(opts, nats.CustomInboxPrefix(c.opts.InboxPrefix))
+	}
+	if c.opts.InProcessServer != nil {
+		opts = append(opts, nats.InProcessServer(c.opts.InProcessServer))
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		opts = append(opts, nats.Timeout(max(time.Until(deadline), time.Millisecond)))

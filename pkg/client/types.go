@@ -28,6 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 	"go.opentelemetry.io/otel/metric"
@@ -59,9 +60,13 @@ type Options struct {
 	// URLs are the servers of the connection, each a URL with its scheme,
 	// such as nats://nats.example.com:4222. nats.go connects to one of them,
 	// in a random order, and adds the servers that the cluster announces.
-	// Connect refuses an empty list. Give the credentials in Auth, not in a
-	// URL.
+	// Connect refuses an empty list, unless InProcessServer is set. Give the
+	// credentials in Auth, not in a URL.
 	URLs []string
+	// InProcessServer is a server in this process, such as a nats-server
+	// with no listener. Connect connects to it in memory, and does not use
+	// URLs.
+	InProcessServer nats.InProcessConnProvider
 	// Auth contains authentication settings for connecting to the NATS server.
 	Auth AuthOptions
 	// Name is a human-readable name for this client connection.
