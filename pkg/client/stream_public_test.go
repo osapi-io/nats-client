@@ -648,7 +648,10 @@ func (s *StreamPublicTestSuite) TestConsumerFetch() {
 				}
 				_, err := fetch()
 				s.Require().NoError(err)
-				s.Require().NoError(c.ConsumerDelete(s.ctx, "JOBS", "sink"))
+				// A different client deletes it, so this client keeps the handle.
+				js, err := c.JetStream()
+				s.Require().NoError(err)
+				s.Require().NoError(js.DeleteConsumer(s.ctx, "JOBS", "sink"))
 
 				_, err = fetch()
 				s.ErrorIs(err, nats.ErrNoResponders)
@@ -658,6 +661,19 @@ func (s *StreamPublicTestSuite) TestConsumerFetch() {
 				msgs, err := fetch()
 				s.NoError(err)
 				s.Len(msgs, 1)
+			},
+		},
+		{
+			name: "on a server after ConsumerDelete the next fetch says that the consumer is not there",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"})
+				_, err := c.ConsumerFetch(s.ctx, "JOBS", "c", 1, 10*time.Millisecond, "")
+				s.Require().NoError(err)
+				s.Require().NoError(c.ConsumerDelete(s.ctx, "JOBS", "c"))
+
+				_, err = c.ConsumerFetch(s.ctx, "JOBS", "c", 1, 10*time.Millisecond, "")
+				s.ErrorIs(err, jetstream.ErrConsumerNotFound)
 			},
 		},
 		{

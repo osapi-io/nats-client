@@ -171,7 +171,8 @@ func (c *Client) ConsumerInfo(
 
 // ConsumerDelete deletes the consumer name from stream, such as a durable
 // consumer whose deliver policy NATS cannot change. A consumer that is not
-// there is jetstream.ErrConsumerNotFound.
+// there is jetstream.ErrConsumerNotFound. The client forgets the handle of the
+// consumer, so the next ConsumerFetch asks the server for it.
 func (c *Client) ConsumerDelete(
 	ctx context.Context,
 	stream string,
@@ -192,6 +193,7 @@ func (c *Client) ConsumerDelete(
 					err,
 				)
 			}
+			c.consumers.Delete(stream + "." + name)
 
 			return nil
 		})

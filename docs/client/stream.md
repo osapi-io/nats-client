@@ -71,7 +71,8 @@ msgs, err = c.ConsumerFetch(ctx, "AUDIT", "sink-siem", 10, time.Second, "sink")
   again when the consumer, its stream or the connection is gone.
 - `ConsumerInfo`, `ConsumerDelete` and `ConsumerFetch` return an error that
   wraps `jetstream.ErrConsumerNotFound` when the consumer is not there. Use
-  `errors.Is` to find it. The first fetch after a delete of the consumer gets no
+  `errors.Is` to find it. `ConsumerDelete` forgets the handle of the consumer.
+  When a different client deletes the consumer, the next fetch gets no
   responder, and its error wraps `nats.ErrNoResponders`.
 - NATS cannot change the deliver policy of a consumer that exists. To change it,
   delete the consumer with `ConsumerDelete`, then make it again with
