@@ -468,16 +468,6 @@ func (s *StreamPublicTestSuite) TestConsumerFetch() {
 			},
 		},
 		{
-			name: "when the pull expires returns no message and no error",
-			validateFunc: func() {
-				consumer().EXPECT().Fetch(2, gomock.Any()).Return(nil, nats.ErrTimeout)
-
-				msgs, err := fetch(s.client)
-				s.NoError(err)
-				s.Empty(msgs)
-			},
-		},
-		{
 			name: "when the pull fails returns the error, and keeps the handle",
 			validateFunc: func() {
 				c := consumer()
@@ -565,6 +555,87 @@ func (s *StreamPublicTestSuite) TestConsumerFetch() {
 
 				_, err := c.ConsumerFetch(ctx, "JOBS", "c", 1, time.Second, "")
 				s.ErrorIs(err, context.Canceled)
+			},
+		},
+		{
+			name: "on a server with the handle when ctx already ended sends no pull",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"})
+				_, err := c.ConsumerFetch(s.ctx, "JOBS", "c", 1, 10*time.Millisecond, "")
+				s.Require().NoError(err)
+				s.Require().NoError(c.Publish(s.ctx, "jobs.x", []byte("job-1")))
+				ctx, cancel := context.WithCancel(s.ctx)
+				cancel()
+
+				_, err = c.ConsumerFetch(ctx, "JOBS", "c", 1, time.Second, "")
+				s.ErrorIs(err, context.Canceled)
+				info, err := c.ConsumerInfo(s.ctx, "JOBS", "c")
+				s.Require().NoError(err)
+				s.Zero(info.Delivered.Stream)
+			},
+		},
+		{
+			name: "on a server when ctx ends during the wait returns its error at once",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"})
+				ctx, cancel := context.WithTimeout(s.ctx, 20*time.Millisecond)
+				defer cancel()
+
+				began := time.Now()
+				_, err := c.ConsumerFetch(ctx, "JOBS", "c", 1, time.Minute, "")
+				s.ErrorIs(err, context.DeadlineExceeded)
+				s.Less(time.Since(began), time.Second)
+			},
+		},
+		{
+			name: "on a slow link returns each message that the server delivered",
+			validateFunc: func() {
+				srv := startServer(s.T(), &server.Options{
+					Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: s.T().TempDir(),
+				})
+				direct := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{srv.ClientURL()},
+				})
+				s.Require().NoError(direct.Connect(s.ctx))
+				s.T().Cleanup(direct.Close)
+				slow := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{slowProxy(s.T(), srv.Addr().String(), 10*time.Millisecond)},
+				})
+				s.Require().NoError(slow.Connect(s.ctx))
+				s.T().Cleanup(slow.Close)
+				s.jobs(direct, jetstream.ConsumerConfig{Durable: "c"})
+				// Entries come during each wait, also near its end, and no
+				// pull fills its count.
+				done := make(chan struct{})
+				published := make(chan struct{})
+				go func() {
+					defer close(published)
+					for {
+						select {
+						case <-done:
+							return
+						case <-time.After(5 * time.Millisecond):
+							s.NoError(direct.Publish(s.ctx, "jobs.x", []byte("entry")))
+						}
+					}
+				}()
+
+				got := 0
+				for range 5 {
+					msgs, err := slow.ConsumerFetch(
+						s.ctx, "JOBS", "c", 100, 50*time.Millisecond, "")
+					s.Require().NoError(err)
+					got += len(msgs)
+				}
+				close(done)
+				<-published
+
+				info, err := direct.ConsumerInfo(s.ctx, "JOBS", "c")
+				s.Require().NoError(err)
+				s.Positive(got)
+				s.Equal(info.Delivered.Stream, uint64(got))
 			},
 		},
 		{

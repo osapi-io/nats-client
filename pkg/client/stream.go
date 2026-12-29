@@ -227,8 +227,12 @@ func (c *Client) ConsumerNames(
 // stream. It waits up to wait for them, and returns the messages that came,
 // or none when the wait ends first. A consumer with priority groups needs
 // group, the priority group of the pull. Give "" for a consumer with none.
-// count must be 1 or more, and wait more than 0. The wait also ends when ctx
-// ends.
+// count must be 1 or more, and wait more than 0. The pull ends when the server
+// ends it, so each message that the server sends arrives. When ctx ends first,
+// ConsumerFetch returns the messages that came and the error of ctx. The
+// messages that the server sends after that stay pending until the ack wait
+// of the consumer. Thus a caller that acks with the ack policy all stops when
+// ctx ends.
 //
 // The client keeps the handle of the consumer. The handle keeps the pin that
 // NATS gives a client of a pinned_client group, and each fetch sends it. The
@@ -311,7 +315,8 @@ func (c *Client) consumer(
 }
 
 // pull fetches up to count messages of cons for group, within wait. A pull
-// that ends with fewer messages, or none, is not an error.
+// that ends with fewer messages, or none, is not an error. When ctx ends
+// first, pull returns the messages that came and the error of ctx.
 func pull(
 	ctx context.Context,
 	cons jetstream.Consumer,
@@ -319,38 +324,34 @@ func pull(
 	wait time.Duration,
 	group string,
 ) ([]jetstream.Msg, error) {
-	// FetchContext ends the pull when ctx ends. nats.go refuses it together
-	// with FetchMaxWait, so the timeout of the context is the wait.
-	waitCtx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	opts := []jetstream.FetchOpt{jetstream.FetchContext(waitCtx)}
+	// The expiry of the server ends the pull, so each message that it sent
+	// arrives. With FetchContext the client stops first on a slow link, and
+	// drops messages that the server counts as delivered.
+	opts := []jetstream.FetchOpt{jetstream.FetchMaxWait(wait)}
 	if group != "" {
 		opts = append(opts, jetstream.FetchPriorityGroup(group))
 	}
+	// A pull sent after ctx ended gives messages that nobody reads.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	batch, err := cons.Fetch(count, opts...)
 	if err != nil {
-		return nil, waitEnd(ctx, err)
+		return nil, err
 	}
 	var msgs []jetstream.Msg
-	for msg := range batch.Messages() {
-		msgs = append(msgs, msg)
+	in := batch.Messages()
+	for {
+		select {
+		case msg, ok := <-in:
+			if !ok {
+				return msgs, batch.Error()
+			}
+			msgs = append(msgs, msg)
+		case <-ctx.Done():
+			return msgs, ctx.Err()
+		}
 	}
-
-	return msgs, waitEnd(ctx, batch.Error())
-}
-
-// waitEnd is err, or nil when err only ends the wait of a pull: the expiry of
-// the pull, or the end of its wait while ctx goes on.
-func waitEnd(
-	ctx context.Context,
-	err error,
-) error {
-	if errors.Is(err, nats.ErrTimeout) ||
-		(errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil) {
-		return nil
-	}
-
-	return err
 }
 
 // stream returns the handle of the stream name, from the server the first

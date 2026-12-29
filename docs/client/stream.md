@@ -55,10 +55,15 @@ msgs, err = c.ConsumerFetch(ctx, "AUDIT", "sink-siem", 10, time.Second, "sink")
 - `StreamInfo` and `ConsumerInfo` ask the server each time. Thus the state is
   current.
 - `ConsumerFetch` returns the messages that came within `wait`, and no error
-  when fewer came, or none. It also stops when `ctx` ends, with the error of
-  `ctx`. A `count` less than 1, or a `wait` of 0 or less, is an error. Give the
-  priority group of a consumer with priority groups, and `""` for a consumer
-  with none.
+  when fewer came, or none. The server ends the pull after `wait`, and the
+  client waits for that end. Thus each message that the server sends arrives,
+  also on a slow link. A `count` less than 1, or a `wait` of 0 or less, is an
+  error. Give the priority group of a consumer with priority groups, and `""`
+  for a consumer with none.
+- When `ctx` ends first, `ConsumerFetch` returns the messages that came and the
+  error of `ctx`. The messages that the server sends after that stay pending
+  until the ack wait of the consumer ends. Thus a caller that acks with the ack
+  policy `all` stops when `ctx` ends.
 - The client keeps the handle of each consumer that `ConsumerFetch` pulls from.
   The handle keeps the pin that NATS gives to the client of a `pinned_client`
   group. Thus each fetch of the client keeps the pin, and a fetch of a different
