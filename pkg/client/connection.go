@@ -103,8 +103,8 @@ func forget(
 }
 
 // Close closes the underlying NATS connection, and forgets the handles of the
-// buckets, streams and consumers. Connect can then connect again. A call that runs while
-// the client closes returns its result or ErrNotConnected.
+// buckets, streams and consumers. Connect can then connect again. A call that
+// runs while the client closes returns its result or ErrNotConnected.
 func (c *Client) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
