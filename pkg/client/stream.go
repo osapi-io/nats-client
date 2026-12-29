@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -194,6 +195,162 @@ func (c *Client) ConsumerDelete(
 
 			return nil
 		})
+}
+
+// ConsumerNames returns the name of each consumer of stream.
+func (c *Client) ConsumerNames(
+	ctx context.Context,
+	stream string,
+) ([]string, error) {
+	return observe(ctx, c.tel, newOp("stream.consumer.names", stream),
+		func(ctx context.Context) ([]string, error) {
+			return onStream(ctx, c, stream, func(s jetstream.Stream) ([]string, error) {
+				lister := s.ConsumerNames(ctx)
+				names := []string{}
+				for name := range lister.Name() {
+					names = append(names, name)
+				}
+				if err := lister.Err(); err != nil {
+					return nil, fmt.Errorf(
+						"failed to list the consumers of stream %s: %w",
+						stream,
+						err,
+					)
+				}
+
+				return names, nil
+			})
+		})
+}
+
+// ConsumerFetch pulls up to count messages of the durable consumer name on
+// stream. It waits up to wait for them, and returns the messages that came,
+// or none when the wait ends first. A consumer with priority groups needs
+// group, the priority group of the pull. Give "" for a consumer with none.
+// count must be 1 or more, and wait more than 0. The wait also ends when ctx
+// ends.
+//
+// The client keeps the handle of the consumer. The handle keeps the pin that
+// NATS gives a client of a pinned_client group, and each fetch sends it. The
+// client asks the server for the handle again when the consumer, its stream
+// or the connection is gone.
+func (c *Client) ConsumerFetch(
+	ctx context.Context,
+	stream string,
+	name string,
+	count int,
+	wait time.Duration,
+	group string,
+) ([]jetstream.Msg, error) {
+	return observe(ctx, c.tel,
+		newOp("stream.consumer.fetch", stream,
+			attribute.String("nats.consumer.name", name),
+			attribute.Int("nats.message.count", count)),
+		func(ctx context.Context) ([]jetstream.Msg, error) {
+			if count < 1 {
+				return nil, fmt.Errorf(
+					"fetch from consumer %s: count %d is less than 1",
+					name,
+					count,
+				)
+			}
+			if wait <= 0 {
+				return nil, fmt.Errorf(
+					"fetch from consumer %s: wait %s is not more than 0",
+					name,
+					wait,
+				)
+			}
+			key := stream + "." + name
+			cons, err := c.consumer(ctx, stream, name, key)
+			if err != nil {
+				return nil, err
+			}
+			msgs, err := pull(ctx, cons, count, wait, group)
+			if err != nil {
+				err = fmt.Errorf(
+					"failed to fetch from consumer %s of stream %s: %w",
+					name,
+					stream,
+					err,
+				)
+				// The pull of a consumer that is not there has no responder.
+				// The next fetch asks the server, which says so.
+				if gone(err) || errors.Is(err, nats.ErrNoResponders) ||
+					errors.Is(err, jetstream.ErrConsumerDeleted) {
+					c.consumers.Delete(key)
+				}
+			}
+
+			return msgs, err
+		})
+}
+
+// consumer returns the handle of the consumer name on stream, which key
+// names in c.consumers, from the server the first time.
+func (c *Client) consumer(
+	ctx context.Context,
+	stream string,
+	name string,
+	key string,
+) (jetstream.Consumer, error) {
+	if h, ok := c.consumers.Load(key); ok {
+		return h.(jetstream.Consumer), nil
+	}
+	js, err := c.JetStream()
+	if err != nil {
+		return nil, err
+	}
+	h, err := js.Consumer(ctx, stream, name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get consumer %s of stream %s: %w", name, stream, err)
+	}
+	c.remember(&c.consumers, js, key, h)
+
+	return h, nil
+}
+
+// pull fetches up to count messages of cons for group, within wait. A pull
+// that ends with fewer messages, or none, is not an error.
+func pull(
+	ctx context.Context,
+	cons jetstream.Consumer,
+	count int,
+	wait time.Duration,
+	group string,
+) ([]jetstream.Msg, error) {
+	// FetchContext ends the pull when ctx ends. nats.go refuses it together
+	// with FetchMaxWait, so the timeout of the context is the wait.
+	waitCtx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
+	opts := []jetstream.FetchOpt{jetstream.FetchContext(waitCtx)}
+	if group != "" {
+		opts = append(opts, jetstream.FetchPriorityGroup(group))
+	}
+	batch, err := cons.Fetch(count, opts...)
+	if err != nil {
+		return nil, waitEnd(ctx, err)
+	}
+	var msgs []jetstream.Msg
+	for msg := range batch.Messages() {
+		msgs = append(msgs, msg)
+	}
+
+	return msgs, waitEnd(ctx, batch.Error())
+}
+
+// waitEnd is err, or nil when err only ends the wait of a pull: the expiry of
+// the pull, or the end of its wait while ctx goes on.
+func waitEnd(
+	ctx context.Context,
+	err error,
+) error {
+	if errors.Is(err, nats.ErrTimeout) ||
+		(errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil) {
+		return nil
+	}
+
+	return err
 }
 
 // stream returns the handle of the stream name, from the server the first

@@ -103,7 +103,7 @@ func forget(
 }
 
 // Close closes the underlying NATS connection, and forgets the handles of the
-// buckets and streams. Connect can then connect again. A call that runs while
+// buckets, streams and consumers. Connect can then connect again. A call that runs while
 // the client closes returns its result or ErrNotConnected.
 func (c *Client) Close() {
 	c.mu.Lock()
@@ -121,12 +121,13 @@ func (c *Client) Close() {
 	c.forgetHandles()
 }
 
-// forgetHandles drops the handle of each bucket and stream, so that the next
-// call asks the server again.
+// forgetHandles drops the handle of each bucket, stream and consumer, so that
+// the next call asks the server again.
 func (c *Client) forgetHandles() {
 	c.kvs.Clear()
 	c.objectStores.Clear()
 	c.streams.Clear()
+	c.consumers.Clear()
 }
 
 // Connection returns the state of the connection: the server that the client

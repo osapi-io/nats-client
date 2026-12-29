@@ -1,21 +1,23 @@
 # Streams
 
-These methods create JetStream streams. They create, read and delete the durable
-consumers of a stream, and read the state and the messages of a stream. Each
-method takes the name of the stream.
+These methods create JetStream streams. They create, read, pull from and delete
+the durable consumers of a stream, and read the state and the messages of a
+stream. Each method takes the name of the stream.
 
 ## Methods
 
-| Method                                     | Description                                                    |
-| ------------------------------------------ | -------------------------------------------------------------- |
-| `StreamCreateOrUpdate(ctx, config)`        | Create a stream, or change it to agree with the configuration  |
-| `ConsumerCreateOrUpdate(ctx, stream, cfg)` | Create a durable consumer on a stream, or change it            |
-| `ConsumerInfo(ctx, stream, name)`          | Return the configuration and the current state of a consumer   |
-| `ConsumerDelete(ctx, stream, name)`        | Delete a consumer from a stream                                |
-| `StreamInfo(ctx, name)`                    | Return the configuration and the current state of a stream     |
-| `StreamLastMsg(ctx, name, subject)`        | Return the last message on a subject                           |
-| `StreamRead(ctx, name, from, count)`       | Read up to `count` messages in order, from the sequence `from` |
-| `StreamPurgeSubject(ctx, name, subject)`   | Remove each message of a subject from a stream                 |
+| Method                                                 | Description                                                      |
+| ------------------------------------------------------ | ---------------------------------------------------------------- |
+| `StreamCreateOrUpdate(ctx, config)`                    | Create a stream, or change it to agree with the configuration    |
+| `ConsumerCreateOrUpdate(ctx, stream, cfg)`             | Create a durable consumer on a stream, or change it              |
+| `ConsumerInfo(ctx, stream, name)`                      | Return the configuration and the current state of a consumer     |
+| `ConsumerDelete(ctx, stream, name)`                    | Delete a consumer from a stream                                  |
+| `ConsumerNames(ctx, stream)`                           | Return the name of each consumer of a stream                     |
+| `ConsumerFetch(ctx, stream, name, count, wait, group)` | Pull up to `count` messages of a durable consumer, within `wait` |
+| `StreamInfo(ctx, name)`                                | Return the configuration and the current state of a stream       |
+| `StreamLastMsg(ctx, name, subject)`                    | Return the last message on a subject                             |
+| `StreamRead(ctx, name, from, count)`                   | Read up to `count` messages in order, from the sequence `from`   |
+| `StreamPurgeSubject(ctx, name, subject)`               | Remove each message of a subject from a stream                   |
 
 ## Usage
 
@@ -34,6 +36,9 @@ err = c.ConsumerCreateOrUpdate(ctx, "JOBS", jetstream.ConsumerConfig{
 
 // Read up to 100 messages from sequence 1.
 msgs, err := c.StreamRead(ctx, "AUDIT", 1, 100)
+
+// Pull up to 10 messages of the consumer for the priority group "sink".
+msgs, err = c.ConsumerFetch(ctx, "AUDIT", "sink-siem", 10, time.Second, "sink")
 ```
 
 ## Behavior to know
@@ -49,9 +54,20 @@ msgs, err := c.StreamRead(ctx, "AUDIT", 1, 100)
   read and the error.
 - `StreamInfo` and `ConsumerInfo` ask the server each time. Thus the state is
   current.
-- `ConsumerInfo` and `ConsumerDelete` return an error that wraps
-  `jetstream.ErrConsumerNotFound` when the consumer is not there. Use
-  `errors.Is` to find it.
+- `ConsumerFetch` returns the messages that came within `wait`, and no error
+  when fewer came, or none. It also stops when `ctx` ends, with the error of
+  `ctx`. A `count` less than 1, or a `wait` of 0 or less, is an error. Give the
+  priority group of a consumer with priority groups, and `""` for a consumer
+  with none.
+- The client keeps the handle of each consumer that `ConsumerFetch` pulls from.
+  The handle keeps the pin that NATS gives to the client of a `pinned_client`
+  group. Thus each fetch of the client keeps the pin, and a fetch of a different
+  client gets no message until the pin moves. The client asks for the handle
+  again when the consumer, its stream or the connection is gone.
+- `ConsumerInfo`, `ConsumerDelete` and `ConsumerFetch` return an error that
+  wraps `jetstream.ErrConsumerNotFound` when the consumer is not there. Use
+  `errors.Is` to find it. The first fetch after a delete of the consumer gets no
+  responder, and its error wraps `nats.ErrNoResponders`.
 - NATS cannot change the deliver policy of a consumer that exists. To change it,
   delete the consumer with `ConsumerDelete`, then make it again with
   `ConsumerCreateOrUpdate`. The new consumer starts at its own deliver policy.
