@@ -576,17 +576,23 @@ func (s *StreamPublicTestSuite) TestConsumerFetch() {
 			},
 		},
 		{
-			name: "on a server when ctx ends during the wait returns its error at once",
+			name: "on a server when ctx ends during the wait stops the pull at once",
 			validateFunc: func() {
 				c := connectJetStream(s.T())
 				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"})
-				ctx, cancel := context.WithTimeout(s.ctx, 20*time.Millisecond)
-				defer cancel()
+				ctx, cancel := context.WithCancel(s.ctx)
+				time.AfterFunc(20*time.Millisecond, cancel)
 
 				began := time.Now()
 				_, err := c.ConsumerFetch(ctx, "JOBS", "c", 1, time.Minute, "")
-				s.ErrorIs(err, context.DeadlineExceeded)
+				s.ErrorIs(err, context.Canceled)
 				s.Less(time.Since(began), time.Second)
+				// The server gives a message that comes after it to no one.
+				s.Require().NoError(c.Publish(s.ctx, "jobs.x", []byte("job-1")))
+				time.Sleep(50 * time.Millisecond)
+				info, err := c.ConsumerInfo(s.ctx, "JOBS", "c")
+				s.Require().NoError(err)
+				s.Zero(info.Delivered.Stream)
 			},
 		},
 		{

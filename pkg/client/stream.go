@@ -229,12 +229,10 @@ func (c *Client) ConsumerNames(
 // stream. It waits up to wait for them, and returns the messages that came,
 // or none when the wait ends first. A consumer with priority groups needs
 // group, the priority group of the pull. Give "" for a consumer with none.
-// count must be 1 or more, and wait more than 0. The pull ends when the server
-// ends it, so each message that the server sends arrives. When ctx ends first,
-// ConsumerFetch returns the messages that came and the error of ctx. The
-// messages that the server sends after that stay pending until the ack wait
-// of the consumer. Thus a caller that acks with the ack policy all stops when
-// ctx ends.
+// count must be 1 or more, and wait more than 0. The client waits for the
+// server to end the pull, so each message that the server sends arrives. When
+// ctx ends first, ConsumerFetch stops the pull and returns the messages that
+// came and the error of ctx.
 //
 // The client keeps the handle of the consumer. The handle keeps the pin that
 // NATS gives a client of a pinned_client group, and each fetch sends it. The
@@ -326,10 +324,10 @@ func pull(
 	wait time.Duration,
 	group string,
 ) ([]jetstream.Msg, error) {
-	// The expiry of the server ends the pull, so each message that it sent
-	// arrives. With FetchContext the client stops first on a slow link, and
-	// drops messages that the server counts as delivered.
-	opts := []jetstream.FetchOpt{jetstream.FetchMaxWait(wait)}
+	opts := []jetstream.FetchOpt{
+		//nolint:contextcheck // pullContext is ctx with a deadline: it ends with ctx
+		jetstream.FetchContext(pullContext{Context: ctx, end: time.Now().Add(wait)}),
+	}
 	if group != "" {
 		opts = append(opts, jetstream.FetchPriorityGroup(group))
 	}
@@ -342,18 +340,30 @@ func pull(
 		return nil, err
 	}
 	var msgs []jetstream.Msg
-	in := batch.Messages()
-	for {
-		select {
-		case msg, ok := <-in:
-			if !ok {
-				return msgs, batch.Error()
-			}
-			msgs = append(msgs, msg)
-		case <-ctx.Done():
-			return msgs, ctx.Err()
-		}
+	for msg := range batch.Messages() {
+		msgs = append(msgs, msg)
 	}
+
+	return msgs, batch.Error()
+}
+
+// pullContext is ctx with the deadline end. FetchContext sets the expiry of
+// the pull on the server from the deadline, and stops the pull when the
+// context is done, which is only when ctx is. Thus the client waits for the
+// server to end the pull, and gets each message that the server sent, also on
+// a slow link. A context that is done at end stops the client before the
+// reply of the server comes, and the client drops messages that the server
+// counts as delivered. When ctx ends, the client stops the pull at once, and
+// the server sends it nothing more. FetchMaxWait cannot stop a pull.
+type pullContext struct {
+	context.Context
+
+	end time.Time
+}
+
+// Deadline is end, also when ctx ends earlier: ctx stops the pull.
+func (p pullContext) Deadline() (time.Time, bool) {
+	return p.end, true
 }
 
 // stream returns the handle of the stream name, from the server the first
