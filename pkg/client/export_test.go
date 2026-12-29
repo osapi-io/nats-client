@@ -21,6 +21,8 @@
 package client
 
 import (
+	"time"
+
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 )
@@ -77,4 +79,15 @@ func SetAfterDial(
 	afterDial = fn
 
 	return func() { afterDial = old }
+}
+
+// SetSharedFetchWait sets how long a fetch of a Consume with Slots waits,
+// and returns a func that restores it.
+func SetSharedFetchWait(
+	d time.Duration,
+) func() {
+	old := sharedFetchWait
+	sharedFetchWait = d
+
+	return func() { sharedFetchWait = old }
 }

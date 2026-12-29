@@ -56,8 +56,32 @@ var ErrTerminate = errors.New("terminate the message")
 // ConsumeOptions configures message consumption behavior.
 type ConsumeOptions struct {
 	// MaxInFlight is the number of messages that Consume handles at the same
-	// time. Zero is DefaultMaxInFlight.
+	// time. Zero is DefaultMaxInFlight. Slots replaces it.
 	MaxInFlight int
+	// Slots, when set, is the limit of the Consumes that share it: the most
+	// messages that they handle at the same time together. NewSlots makes
+	// it. A Consume with Slots fetches one message at a time, and its fetch
+	// waits 5 seconds for a message. Thus a fetch that waits holds one place
+	// for a short time, and each other Consume can take the rest.
+	Slots *Slots
+}
+
+// Slots are the places for messages that more than one Consume shares, such
+// as the two consumers of one kind of job of an agent. NewSlots makes them.
+type Slots struct {
+	ch chan struct{}
+}
+
+// sharedFetchWait is how long a fetch of a Consume with Slots waits for a
+// message. The fetch holds a place while it waits, so it ends soon, and a
+// Consume that waits for a place takes it in turn.
+var sharedFetchWait = 5 * time.Second
+
+// NewSlots is n places that Consumes share. n below 1 is one place.
+func NewSlots(
+	n int,
+) *Slots {
+	return &Slots{ch: make(chan struct{}, max(n, 1))}
 }
 
 // DefaultMaxInFlight is the MaxInFlight of a Consume with no options or zero.
@@ -438,9 +462,10 @@ func (c *Client) handlerOf(
 
 // Consume fetches the messages of the durable consumer on stream, and calls
 // handler for each, until ctx ends. It handles up to MaxInFlight messages at
-// the same time, and fetches only as many as it has room for. A wait for a
-// message also ends when ctx ends. Consume returns only after each handler
-// that it started has returned.
+// the same time, or the places of Slots with the other Consumes that share
+// them, and fetches only as many as it has room for. A wait for a message
+// also ends when ctx ends. Consume returns only after each handler that it
+// started has returned.
 //
 // A message is acknowledged when handler returns nil. A handler that returns
 // an error or panics makes it negatively acknowledged, so that JetStream
@@ -460,12 +485,20 @@ func (c *Client) Consume(
 	if opts != nil && opts.MaxInFlight > 0 {
 		limit = opts.MaxInFlight
 	}
+	slots, batch, fetchWait := make(chan struct{}, limit), limit, time.Duration(0)
+	// A Consume with shared places takes one for each fetch, and its fetch
+	// ends after sharedFetchWait: one that took each free place, or that
+	// waited 30 seconds for a message, would hold them from the other
+	// Consumes.
+	if opts != nil && opts.Slots != nil {
+		slots, batch, fetchWait = opts.Slots.ch, 1, sharedFetchWait
+	}
 
 	c.logger.Debug(
 		"starting message consumption",
 		slog.String("stream", stream),
 		slog.String("consumer", consumer),
-		slog.Int("max_in_flight", limit),
+		slog.Int("max_in_flight", cap(slots)),
 	)
 
 	js, err := c.JetStream()
@@ -482,7 +515,6 @@ func (c *Client) Consume(
 		)
 	}
 
-	slots := make(chan struct{}, limit)
 	var running sync.WaitGroup
 	defer running.Wait()
 
@@ -503,7 +535,7 @@ func (c *Client) Consume(
 		}
 		n := 1
 	more:
-		for n < limit {
+		for n < batch {
 			select {
 			case slots <- struct{}{}:
 				n++
@@ -512,7 +544,7 @@ func (c *Client) Consume(
 			}
 		}
 
-		got, err := c.fetch(ctx, cons, n, handler, slots, &running)
+		got, err := c.fetch(ctx, cons, n, fetchWait, handler, slots, &running)
 		for range n - got {
 			<-slots
 		}
@@ -536,20 +568,29 @@ func (c *Client) Consume(
 }
 
 // fetch fetches up to n messages from cons, and starts a handler for each in
-// running. Each handler gives back its slot when it returns. fetch returns the
-// number of messages that it started, and the error of the fetch or of the
-// batch. A fetch that ends with no message is not an error.
+// running. Each handler gives back its slot when it returns. A wait that is
+// not zero ends the fetch after it. fetch returns the number of messages that
+// it started, and the error of the fetch or of the batch. A fetch that ends
+// with no message is not an error.
 func (c *Client) fetch(
 	ctx context.Context,
 	cons jetstream.Consumer,
 	n int,
+	wait time.Duration,
 	handler JetStreamMessageHandler,
 	slots chan struct{},
 	running *sync.WaitGroup,
 ) (int, error) {
 	// FetchContext ends the wait for a message when ctx ends, so a shutdown
-	// does not wait for the expiry of the pull request.
-	batch, err := cons.Fetch(n, jetstream.FetchContext(ctx))
+	// does not wait for the expiry of the pull request. A deadline of its
+	// ctx sets the expiry of the pull request a little before it.
+	fetchCtx := ctx
+	if wait > 0 {
+		var cancel context.CancelFunc
+		fetchCtx, cancel = context.WithTimeout(ctx, wait)
+		defer cancel()
+	}
+	batch, err := cons.Fetch(n, jetstream.FetchContext(fetchCtx))
 	if err != nil {
 		if errors.Is(err, nats.ErrTimeout) {
 			return 0, nil
@@ -568,7 +609,9 @@ func (c *Client) fetch(
 			c.handle(ctx, msg, handler)
 		}()
 	}
-	if err := batch.Error(); err != nil && !errors.Is(err, nats.ErrTimeout) {
+	// The end of the wait of the fetch is a fetch with no message.
+	if err := batch.Error(); err != nil && !errors.Is(err, nats.ErrTimeout) &&
+		(!errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil) {
 		return got, err
 	}
 

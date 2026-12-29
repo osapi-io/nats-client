@@ -982,6 +982,29 @@ func (s *MessagingPublicTestSuite) TestConsume() {
 			},
 		},
 		{
+			name: "with shared slots fetches one message at a time, also with free places",
+			validateFunc: func() {
+				ctx, cancel := context.WithCancel(s.ctx)
+				defer cancel()
+
+				consumer := mocks.NewMockConsumer(s.ctrl)
+				consumer.EXPECT().
+					Fetch(1, gomock.Any()).
+					DoAndReturn(func(int, ...jetstream.FetchOpt) (jetstream.MessageBatch, error) {
+						cancel()
+						return nil, nats.ErrTimeout
+					})
+				s.js.EXPECT().Consumer(gomock.Any(), "S", "c").Return(consumer, nil)
+
+				err := s.client.Consume(ctx, "S", "c",
+					func(context.Context, jetstream.Msg) error { return nil },
+					&client.ConsumeOptions{MaxInFlight: 6, Slots: client.NewSlots(4)},
+				)
+
+				s.ErrorIs(err, context.Canceled)
+			},
+		},
+		{
 			name: "when ctx ends while each slot is in use returns at once",
 			validateFunc: func() {
 				ctx, cancel := context.WithCancel(s.ctx)
@@ -1298,6 +1321,127 @@ func (s *MessagingPublicTestSuite) TestConsume() {
 				cancel()
 				s.ErrorIs(<-done, context.Canceled)
 				s.Equal(2, most)
+			},
+		},
+		{
+			name: "on a server two Consumes that share slots handle at most the slots together",
+			validateFunc: func() {
+				c := jobs()
+				// A second consumer of the stream, which gets each message too.
+				s.Require().NoError(c.ConsumerCreateOrUpdate(
+					context.Background(),
+					"JOBS",
+					jetstream.ConsumerConfig{
+						Durable:   "any",
+						AckPolicy: jetstream.AckExplicitPolicy,
+					},
+				))
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+
+				var mu sync.Mutex
+				running, most, handled := 0, 0, 0
+				release := make(chan struct{})
+				handler := func(context.Context, jetstream.Msg) error {
+					mu.Lock()
+					running++
+					most = max(most, running)
+					mu.Unlock()
+					<-release
+					mu.Lock()
+					running--
+					handled++
+					mu.Unlock()
+					return nil
+				}
+				slots := client.NewSlots(3)
+				done := make(chan error, 2)
+				for _, consumer := range []string{"agent", "any"} {
+					go func() {
+						done <- c.Consume(ctx, "JOBS", consumer, handler,
+							&client.ConsumeOptions{MaxInFlight: 10, Slots: slots})
+					}()
+				}
+
+				for i := range 5 {
+					s.Require().NoError(
+						c.Publish(context.Background(), "jobs.x", fmt.Appendf(nil, "job-%d", i)),
+					)
+				}
+				s.Eventually(func() bool {
+					mu.Lock()
+					defer mu.Unlock()
+					return running == 3
+				}, 5*time.Second, 10*time.Millisecond)
+				// No fourth handler starts while the three run.
+				time.Sleep(200 * time.Millisecond)
+				close(release)
+				s.Eventually(func() bool {
+					mu.Lock()
+					defer mu.Unlock()
+					return handled == 10
+				}, 5*time.Second, 10*time.Millisecond)
+				cancel()
+				s.ErrorIs(<-done, context.Canceled)
+				s.ErrorIs(<-done, context.Canceled)
+				s.Equal(3, most)
+			},
+		},
+		{
+			name: "on a server a Consume with no message gives a shared place to the next in turn",
+			validateFunc: func() {
+				defer client.SetSharedFetchWait(200 * time.Millisecond)()
+				c := jobs()
+				for name, filter := range map[string]string{"idle": "jobs.none", "busy": "jobs.x"} {
+					s.Require().NoError(c.ConsumerCreateOrUpdate(context.Background(), "JOBS",
+						jetstream.ConsumerConfig{
+							Durable: name, FilterSubject: filter,
+							AckPolicy: jetstream.AckExplicitPolicy,
+						}))
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+
+				slots := client.NewSlots(1)
+				got := make(chan string, 1)
+				done := make(chan error, 2)
+				// The idle consumer takes the one place first, and waits in
+				// its fetch.
+				go func() {
+					done <- c.Consume(ctx, "JOBS", "idle",
+						func(context.Context, jetstream.Msg) error { return nil },
+						&client.ConsumeOptions{Slots: slots})
+				}()
+				js, err := c.JetStream()
+				s.Require().NoError(err)
+				s.Eventually(func() bool {
+					cons, err := js.Consumer(context.Background(), "JOBS", "idle")
+					if err != nil {
+						return false
+					}
+					info, err := cons.Info(context.Background())
+
+					return err == nil && info.NumWaiting > 0
+				}, 5*time.Second, 10*time.Millisecond)
+				go func() {
+					done <- c.Consume(ctx, "JOBS", "busy",
+						func(_ context.Context, m jetstream.Msg) error {
+							got <- string(m.Data())
+							return nil
+						}, &client.ConsumeOptions{Slots: slots})
+				}()
+
+				s.Require().
+					NoError(c.Publish(context.Background(), "jobs.x", []byte("job-1")))
+				select {
+				case data := <-got:
+					s.Equal("job-1", data)
+				case <-time.After(3 * time.Second):
+					s.Fail("the busy consumer did not get the place")
+				}
+				cancel()
+				s.ErrorIs(<-done, context.Canceled)
+				s.ErrorIs(<-done, context.Canceled)
 			},
 		},
 		{

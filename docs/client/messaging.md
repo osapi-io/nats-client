@@ -18,6 +18,7 @@ keep a message. A message goes only to the subscribers that listen at that time.
 | `Refusal(subject)`                              | Return why the server refused the last subscribe to a subject   |
 | `Consume(ctx, stream, consumer, handler, opts)` | Give each message of a durable consumer to the handler          |
 | `MessageContext(ctx, header)`                   | Return `ctx` with the trace context of the headers of a message |
+| `NewSlots(n)`                                   | Return `n` places for messages that more `Consume` calls share  |
 
 ## Types
 
@@ -26,6 +27,7 @@ keep a message. A message goes only to the subscribers that listen at that time.
 | `MsgHandler`              | `func(ctx context.Context, msg *nats.Msg)`                            |
 | `JetStreamMessageHandler` | `func(ctx context.Context, msg jetstream.Msg) error`                  |
 | `ConsumeOptions`          | The maximum count of messages that `Consume` handles at the same time |
+| `Slots`                   | The places for messages that more `Consume` calls share               |
 
 ## Usage
 
@@ -38,6 +40,13 @@ err = c.Consume(ctx, "JOBS", "jobs-agent",
     },
     &client.ConsumeOptions{MaxInFlight: 10},
 )
+
+// Two consumers of one kind of work handle at most 10 messages together.
+slots := client.NewSlots(10)
+go c.Consume(ctx, "JOBS", "jobs-agent_query_any", handle,
+    &client.ConsumeOptions{Slots: slots})
+err = c.Consume(ctx, "JOBS", "jobs-agent_query_web-01", handle,
+    &client.ConsumeOptions{Slots: slots})
 
 sub, err := c.Subscribe(ctx, "enroll.response.web-01",
     func(ctx context.Context, msg *nats.Msg) {
@@ -60,6 +69,12 @@ _, err = c.QueueSubscribe(ctx, "enroll.request", "controllers",
 - `Consume` runs up to `MaxInFlight` handlers at the same time. The default is
   `DefaultMaxInFlight`, 10. It fetches only as many messages as it has free
   handlers for, so a message that it fetched does not wait for its `AckWait`.
+- Two `Consume` calls with the same `Slots` share its places, in place of
+  `MaxInFlight`. Thus two consumers of one kind of work have one limit. A
+  `Consume` with `Slots` takes a place before each fetch, and fetches one
+  message at a time. Thus a fetch that waits for a message holds one place, and
+  the other `Consume` can take the rest. When all places but one are in use, the
+  two take the last place in turns, one fetch at a time.
 - `Consume` acknowledges a message when the handler returns nil. When the
   handler returns an error or panics, `Consume` sends a negative
   acknowledgement. Then JetStream sends the message again, after the `BackOff`
