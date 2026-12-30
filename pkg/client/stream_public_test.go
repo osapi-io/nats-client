@@ -27,6 +27,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
@@ -331,6 +333,385 @@ func (s *StreamPublicTestSuite) TestConsumerDelete() {
 				info, err := c.ConsumerInfo(s.ctx, "JOBS", "agent")
 				s.Require().NoError(err)
 				s.Equal(jetstream.DeliverNewPolicy, info.Config.DeliverPolicy)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
+// jobs makes the stream "JOBS" on the server of c, with a message for each of
+// data, and the durable consumer of cfg on it.
+func (s *StreamPublicTestSuite) jobs(
+	c *client.Client,
+	cfg jetstream.ConsumerConfig,
+	data ...string,
+) {
+	s.Require().NoError(c.StreamCreateOrUpdate(s.ctx, jetstream.StreamConfig{
+		Name:     "JOBS",
+		Subjects: []string{"jobs.>"},
+		Storage:  jetstream.MemoryStorage,
+	}))
+	for _, d := range data {
+		s.Require().NoError(c.Publish(s.ctx, "jobs.x", []byte(d)))
+	}
+	if cfg.Durable != "" {
+		s.Require().NoError(c.ConsumerCreateOrUpdate(s.ctx, "JOBS", cfg))
+	}
+}
+
+func (s *StreamPublicTestSuite) TestConsumerNames() {
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "on a server returns the name of each consumer",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "a"})
+				s.Require().NoError(c.ConsumerCreateOrUpdate(
+					s.ctx, "JOBS", jetstream.ConsumerConfig{Durable: "b"}))
+
+				names, err := c.ConsumerNames(s.ctx, "JOBS")
+				s.NoError(err)
+				s.ElementsMatch([]string{"a", "b"}, names)
+			},
+		},
+		{
+			name: "on a server a stream with no consumer returns no name",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{})
+
+				names, err := c.ConsumerNames(s.ctx, "JOBS")
+				s.NoError(err)
+				s.Empty(names)
+			},
+		},
+		{
+			name: "on a server when the stream is gone returns the error, and asks again",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "a"})
+				_, err := c.ConsumerNames(s.ctx, "JOBS")
+				s.Require().NoError(err)
+				js, err := c.JetStream()
+				s.Require().NoError(err)
+				s.Require().NoError(js.DeleteStream(s.ctx, "JOBS"))
+
+				_, err = c.ConsumerNames(s.ctx, "JOBS")
+				s.ErrorContains(err, "failed to list the consumers of stream JOBS")
+
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "b"})
+				names, err := c.ConsumerNames(s.ctx, "JOBS")
+				s.NoError(err)
+				s.Equal([]string{"b"}, names)
+			},
+		},
+		{
+			name: "when the stream is not there returns the error",
+			validateFunc: func() {
+				s.js.EXPECT().Stream(gomock.Any(), "S").Return(nil, errBoom)
+
+				_, err := s.client.ConsumerNames(s.ctx, "S")
+				s.EqualError(err, "failed to get stream S: boom")
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
+func (s *StreamPublicTestSuite) TestConsumerFetch() {
+	first := mocks.NewMockMsg(gomock.NewController(s.T()))
+	pinned := jetstream.ConsumerConfig{
+		Durable:        "sink",
+		AckPolicy:      jetstream.AckAllPolicy,
+		PriorityPolicy: jetstream.PriorityPolicyPinned,
+		PriorityGroups: []string{"g"},
+		PinnedTTL:      time.Minute,
+	}
+	// consumer makes the server return a handle of the consumer "c" of the
+	// stream "S" once.
+	consumer := func() *mocks.MockConsumer {
+		c := mocks.NewMockConsumer(s.ctrl)
+		s.js.EXPECT().Consumer(gomock.Any(), "S", "c").Return(c, nil)
+
+		return c
+	}
+	fetch := func(c *client.Client) ([]jetstream.Msg, error) {
+		return c.ConsumerFetch(s.ctx, "S", "c", 2, time.Second, "")
+	}
+
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "returns the messages, and asks for the handle once",
+			validateFunc: func() {
+				c := consumer()
+				c.EXPECT().Fetch(2, gomock.Any()).Return(s.batch(nil, first), nil)
+				c.EXPECT().Fetch(2, gomock.Any()).Return(s.batch(nil), nil)
+
+				msgs, err := fetch(s.client)
+				s.NoError(err)
+				s.Equal([]jetstream.Msg{first}, msgs)
+				msgs, err = fetch(s.client)
+				s.NoError(err)
+				s.Empty(msgs)
+			},
+		},
+		{
+			name: "when the pull fails returns the error, and keeps the handle",
+			validateFunc: func() {
+				c := consumer()
+				c.EXPECT().Fetch(2, gomock.Any()).Return(nil, errBoom)
+				c.EXPECT().Fetch(2, gomock.Any()).Return(s.batch(nil, first), nil)
+
+				_, err := fetch(s.client)
+				s.EqualError(err, "failed to fetch from consumer c of stream S: boom")
+				msgs, err := fetch(s.client)
+				s.NoError(err)
+				s.Equal([]jetstream.Msg{first}, msgs)
+			},
+		},
+		{
+			name: "when the consumer is deleted returns the messages and the error, and asks again",
+			validateFunc: func() {
+				consumer().EXPECT().
+					Fetch(2, gomock.Any()).
+					Return(s.batch(jetstream.ErrConsumerDeleted, first), nil)
+				consumer().EXPECT().Fetch(2, gomock.Any()).Return(s.batch(nil), nil)
+
+				msgs, err := fetch(s.client)
+				s.ErrorIs(err, jetstream.ErrConsumerDeleted)
+				s.Equal([]jetstream.Msg{first}, msgs)
+				_, err = fetch(s.client)
+				s.NoError(err)
+			},
+		},
+		{
+			name: "when the consumer is not there returns ErrConsumerNotFound",
+			validateFunc: func() {
+				s.js.EXPECT().
+					Consumer(gomock.Any(), "S", "c").
+					Return(nil, jetstream.ErrConsumerNotFound)
+
+				_, err := fetch(s.client)
+				s.ErrorIs(err, jetstream.ErrConsumerNotFound)
+				s.ErrorContains(err, "failed to get consumer c of stream S")
+			},
+		},
+		{
+			name: "when the client is not connected returns ErrNotConnected",
+			validateFunc: func() {
+				client.SetJetStream(s.client, nil)
+
+				_, err := fetch(s.client)
+				s.ErrorIs(err, client.ErrNotConnected)
+			},
+		},
+		{
+			name: "with a count of 0 returns an error",
+			validateFunc: func() {
+				_, err := s.client.ConsumerFetch(s.ctx, "S", "c", 0, time.Second, "")
+				s.EqualError(err, "fetch from consumer c: count 0 is less than 1")
+			},
+		},
+		{
+			name: "with a wait of 0 returns an error",
+			validateFunc: func() {
+				_, err := s.client.ConsumerFetch(s.ctx, "S", "c", 1, 0, "")
+				s.EqualError(err, "fetch from consumer c: wait 0s is not more than 0")
+			},
+		},
+		{
+			name: "on a server returns the messages that came within the wait",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"}, "job-1")
+
+				began := time.Now()
+				msgs, err := c.ConsumerFetch(s.ctx, "JOBS", "c", 3, 50*time.Millisecond, "")
+				s.Require().NoError(err)
+				s.Require().Len(msgs, 1)
+				s.Equal("job-1", string(msgs[0].Data()))
+				s.GreaterOrEqual(time.Since(began), 40*time.Millisecond)
+			},
+		},
+		{
+			name: "on a server when ctx already ended returns its error",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"})
+				ctx, cancel := context.WithCancel(s.ctx)
+				cancel()
+
+				_, err := c.ConsumerFetch(ctx, "JOBS", "c", 1, time.Second, "")
+				s.ErrorIs(err, context.Canceled)
+			},
+		},
+		{
+			name: "on a server with the handle when ctx already ended sends no pull",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"})
+				_, err := c.ConsumerFetch(s.ctx, "JOBS", "c", 1, 10*time.Millisecond, "")
+				s.Require().NoError(err)
+				s.Require().NoError(c.Publish(s.ctx, "jobs.x", []byte("job-1")))
+				ctx, cancel := context.WithCancel(s.ctx)
+				cancel()
+
+				_, err = c.ConsumerFetch(ctx, "JOBS", "c", 1, time.Second, "")
+				s.ErrorIs(err, context.Canceled)
+				info, err := c.ConsumerInfo(s.ctx, "JOBS", "c")
+				s.Require().NoError(err)
+				s.Zero(info.Delivered.Stream)
+			},
+		},
+		{
+			name: "on a server when ctx ends during the wait stops the pull at once",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"})
+				ctx, cancel := context.WithCancel(s.ctx)
+				time.AfterFunc(20*time.Millisecond, cancel)
+
+				began := time.Now()
+				_, err := c.ConsumerFetch(ctx, "JOBS", "c", 1, time.Minute, "")
+				s.ErrorIs(err, context.Canceled)
+				s.Less(time.Since(began), time.Second)
+				// The server gives a message that comes after it to no one.
+				s.Require().NoError(c.Publish(s.ctx, "jobs.x", []byte("job-1")))
+				time.Sleep(50 * time.Millisecond)
+				info, err := c.ConsumerInfo(s.ctx, "JOBS", "c")
+				s.Require().NoError(err)
+				s.Zero(info.Delivered.Stream)
+			},
+		},
+		{
+			name: "on a slow link returns each message that the server delivered",
+			validateFunc: func() {
+				srv := startServer(s.T(), &server.Options{
+					Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: s.T().TempDir(),
+				})
+				direct := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{srv.ClientURL()},
+				})
+				s.Require().NoError(direct.Connect(s.ctx))
+				s.T().Cleanup(direct.Close)
+				slow := client.New(slog.New(slog.DiscardHandler), &client.Options{
+					URLs: []string{slowProxy(s.T(), srv.Addr().String(), 10*time.Millisecond)},
+				})
+				s.Require().NoError(slow.Connect(s.ctx))
+				s.T().Cleanup(slow.Close)
+				s.jobs(direct, jetstream.ConsumerConfig{Durable: "c"})
+				// Entries come during each wait, also near its end, and no
+				// pull fills its count.
+				done := make(chan struct{})
+				published := make(chan struct{})
+				go func() {
+					defer close(published)
+					for {
+						select {
+						case <-done:
+							return
+						case <-time.After(5 * time.Millisecond):
+							s.NoError(direct.Publish(s.ctx, "jobs.x", []byte("entry")))
+						}
+					}
+				}()
+
+				got := 0
+				for range 5 {
+					msgs, err := slow.ConsumerFetch(
+						s.ctx, "JOBS", "c", 100, 50*time.Millisecond, "")
+					s.Require().NoError(err)
+					got += len(msgs)
+				}
+				close(done)
+				<-published
+
+				info, err := direct.ConsumerInfo(s.ctx, "JOBS", "c")
+				s.Require().NoError(err)
+				s.Positive(got)
+				s.Equal(info.Delivered.Stream, uint64(got))
+			},
+		},
+		{
+			name: "on a server when the consumer is deleted the next fetch says so, and a new one is read again",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, pinned, "entry-1")
+				fetch := func() ([]jetstream.Msg, error) {
+					return c.ConsumerFetch(s.ctx, "JOBS", "sink", 1, 50*time.Millisecond, "g")
+				}
+				_, err := fetch()
+				s.Require().NoError(err)
+				// A different client deletes it, so this client keeps the handle.
+				js, err := c.JetStream()
+				s.Require().NoError(err)
+				s.Require().NoError(js.DeleteConsumer(s.ctx, "JOBS", "sink"))
+
+				_, err = fetch()
+				s.ErrorIs(err, nats.ErrNoResponders)
+				_, err = fetch()
+				s.ErrorIs(err, jetstream.ErrConsumerNotFound)
+				s.Require().NoError(c.ConsumerCreateOrUpdate(s.ctx, "JOBS", pinned))
+				msgs, err := fetch()
+				s.NoError(err)
+				s.Len(msgs, 1)
+			},
+		},
+		{
+			name: "on a server after ConsumerDelete the next fetch says that the consumer is not there",
+			validateFunc: func() {
+				c := connectJetStream(s.T())
+				s.jobs(c, jetstream.ConsumerConfig{Durable: "c"})
+				_, err := c.ConsumerFetch(s.ctx, "JOBS", "c", 1, 10*time.Millisecond, "")
+				s.Require().NoError(err)
+				s.Require().NoError(c.ConsumerDelete(s.ctx, "JOBS", "c"))
+
+				_, err = c.ConsumerFetch(s.ctx, "JOBS", "c", 1, 10*time.Millisecond, "")
+				s.ErrorIs(err, jetstream.ErrConsumerNotFound)
+			},
+		},
+		{
+			name: "on a server a pinned group gives the messages only to the client that pulled first",
+			validateFunc: func() {
+				srv := startServer(s.T(), &server.Options{
+					Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: s.T().TempDir(),
+				})
+				connect := func() *client.Client {
+					c := client.New(slog.New(slog.DiscardHandler), &client.Options{
+						URLs: []string{srv.ClientURL()},
+					})
+					s.Require().NoError(c.Connect(s.ctx))
+					s.T().Cleanup(c.Close)
+
+					return c
+				}
+				a, b := connect(), connect()
+				s.jobs(a, pinned, "entry-1", "entry-2")
+				wait := 50 * time.Millisecond
+
+				msgs, err := a.ConsumerFetch(s.ctx, "JOBS", "sink", 1, wait, "g")
+				s.Require().NoError(err)
+				s.Require().Len(msgs, 1)
+				s.Require().NoError(msgs[0].Ack())
+				msgs, err = b.ConsumerFetch(s.ctx, "JOBS", "sink", 1, wait, "g")
+				s.Require().NoError(err)
+				s.Empty(msgs)
+				msgs, err = a.ConsumerFetch(s.ctx, "JOBS", "sink", 1, wait, "g")
+				s.Require().NoError(err)
+				s.Require().Len(msgs, 1)
+				s.Equal("entry-2", string(msgs[0].Data()))
 			},
 		},
 	}

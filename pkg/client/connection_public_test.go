@@ -638,6 +638,53 @@ func startServer(
 	return srv
 }
 
+// slowProxy forwards each connection to addr, and holds each chunk for delay in
+// each direction, as a slow link does. It returns the URL of the proxy. The
+// cleanup of t stops it.
+func slowProxy(
+	t *testing.T,
+	addr string,
+	delay time.Duration,
+) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	relay := func(dst, src net.Conn) {
+		defer func() { _ = dst.Close() }()
+		defer func() { _ = src.Close() }()
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := src.Read(buf)
+			if err != nil {
+				return
+			}
+			time.Sleep(delay)
+			if _, err := dst.Write(buf[:n]); err != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			in, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			out, err := net.Dial("tcp", addr)
+			if err != nil {
+				_ = in.Close()
+
+				continue
+			}
+			go relay(out, in)
+			go relay(in, out)
+		}
+	}()
+
+	return "nats://" + ln.Addr().String()
+}
+
 // startCluster starts a cluster of a server for each of names, each on free
 // ports, and waits until each has a route to each other one. The cleanup of t
 // stops them.

@@ -172,10 +172,13 @@ type Client struct {
 	tel *telemetry
 	// kvs, objectStores and streams hold a handle for each bucket and stream
 	// by name, so that a call by name does not ask the server for the handle
-	// each time.
+	// each time. consumers holds the handle of each consumer that
+	// ConsumerFetch pulls from, by <stream>.<consumer>: the handle keeps the
+	// pin of a pinned_client priority group.
 	kvs          sync.Map
 	objectStores sync.Map
 	streams      sync.Map
+	consumers    sync.Map
 	// mu guards js against Connect and Close, so that a call that runs
 	// while the client closes reads it once and does not race.
 	mu sync.RWMutex

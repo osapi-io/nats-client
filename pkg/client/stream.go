@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -170,7 +171,8 @@ func (c *Client) ConsumerInfo(
 
 // ConsumerDelete deletes the consumer name from stream, such as a durable
 // consumer whose deliver policy NATS cannot change. A consumer that is not
-// there is jetstream.ErrConsumerNotFound.
+// there is jetstream.ErrConsumerNotFound. The client forgets the handle of the
+// consumer, so the next ConsumerFetch asks the server for it.
 func (c *Client) ConsumerDelete(
 	ctx context.Context,
 	stream string,
@@ -191,9 +193,177 @@ func (c *Client) ConsumerDelete(
 					err,
 				)
 			}
+			c.consumers.Delete(stream + "." + name)
 
 			return nil
 		})
+}
+
+// ConsumerNames returns the name of each consumer of stream.
+func (c *Client) ConsumerNames(
+	ctx context.Context,
+	stream string,
+) ([]string, error) {
+	return observe(ctx, c.tel, newOp("stream.consumer.names", stream),
+		func(ctx context.Context) ([]string, error) {
+			return onStream(ctx, c, stream, func(s jetstream.Stream) ([]string, error) {
+				lister := s.ConsumerNames(ctx)
+				names := []string{}
+				for name := range lister.Name() {
+					names = append(names, name)
+				}
+				if err := lister.Err(); err != nil {
+					return nil, fmt.Errorf(
+						"failed to list the consumers of stream %s: %w",
+						stream,
+						err,
+					)
+				}
+
+				return names, nil
+			})
+		})
+}
+
+// ConsumerFetch pulls up to count messages of the durable consumer name on
+// stream. It waits up to wait for them, and returns the messages that came,
+// or none when the wait ends first. A consumer with priority groups needs
+// group, the priority group of the pull. Give "" for a consumer with none.
+// count must be 1 or more, and wait more than 0. The client waits for the
+// server to end the pull, so each message that the server sends arrives. When
+// ctx ends first, ConsumerFetch stops the pull and returns the messages that
+// came and the error of ctx.
+//
+// The client keeps the handle of the consumer. The handle keeps the pin that
+// NATS gives a client of a pinned_client group, and each fetch sends it. The
+// client asks the server for the handle again when the consumer, its stream
+// or the connection is gone.
+func (c *Client) ConsumerFetch(
+	ctx context.Context,
+	stream string,
+	name string,
+	count int,
+	wait time.Duration,
+	group string,
+) ([]jetstream.Msg, error) {
+	return observe(ctx, c.tel,
+		newOp("stream.consumer.fetch", stream,
+			attribute.String("nats.consumer.name", name),
+			attribute.Int("nats.message.count", count)),
+		func(ctx context.Context) ([]jetstream.Msg, error) {
+			if count < 1 {
+				return nil, fmt.Errorf(
+					"fetch from consumer %s: count %d is less than 1",
+					name,
+					count,
+				)
+			}
+			if wait <= 0 {
+				return nil, fmt.Errorf(
+					"fetch from consumer %s: wait %s is not more than 0",
+					name,
+					wait,
+				)
+			}
+			key := stream + "." + name
+			cons, err := c.consumer(ctx, stream, name, key)
+			if err != nil {
+				return nil, err
+			}
+			msgs, err := pull(ctx, cons, count, wait, group)
+			if err != nil {
+				err = fmt.Errorf(
+					"failed to fetch from consumer %s of stream %s: %w",
+					name,
+					stream,
+					err,
+				)
+				// The pull of a consumer that is not there has no responder.
+				// The next fetch asks the server, which says so.
+				if gone(err) || errors.Is(err, nats.ErrNoResponders) ||
+					errors.Is(err, jetstream.ErrConsumerDeleted) {
+					c.consumers.Delete(key)
+				}
+			}
+
+			return msgs, err
+		})
+}
+
+// consumer returns the handle of the consumer name on stream, which key
+// names in c.consumers, from the server the first time.
+func (c *Client) consumer(
+	ctx context.Context,
+	stream string,
+	name string,
+	key string,
+) (jetstream.Consumer, error) {
+	if h, ok := c.consumers.Load(key); ok {
+		return h.(jetstream.Consumer), nil
+	}
+	js, err := c.JetStream()
+	if err != nil {
+		return nil, err
+	}
+	h, err := js.Consumer(ctx, stream, name)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get consumer %s of stream %s: %w", name, stream, err)
+	}
+	c.remember(&c.consumers, js, key, h)
+
+	return h, nil
+}
+
+// pull fetches up to count messages of cons for group, within wait. A pull
+// that ends with fewer messages, or none, is not an error. When ctx ends
+// first, pull returns the messages that came and the error of ctx.
+func pull(
+	ctx context.Context,
+	cons jetstream.Consumer,
+	count int,
+	wait time.Duration,
+	group string,
+) ([]jetstream.Msg, error) {
+	opts := []jetstream.FetchOpt{
+		//nolint:contextcheck // pullContext is ctx with a deadline: it ends with ctx
+		jetstream.FetchContext(pullContext{Context: ctx, end: time.Now().Add(wait)}),
+	}
+	if group != "" {
+		opts = append(opts, jetstream.FetchPriorityGroup(group))
+	}
+	// A pull sent after ctx ended gives messages that nobody reads.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	batch, err := cons.Fetch(count, opts...)
+	if err != nil {
+		return nil, err
+	}
+	var msgs []jetstream.Msg
+	for msg := range batch.Messages() {
+		msgs = append(msgs, msg)
+	}
+
+	return msgs, batch.Error()
+}
+
+// pullContext is ctx with the deadline end. FetchContext sets the expiry of
+// the pull on the server from the deadline, and stops the pull when the
+// context is done, which is only when ctx is. Thus the client waits for the
+// server to end the pull, and gets each message that the server sent, also on
+// a slow link. A context that is done at end stops the client before the
+// reply of the server comes, and the client drops messages that the server
+// counts as delivered. When ctx ends, the client stops the pull at once, and
+// the server sends it nothing more. FetchMaxWait cannot stop a pull.
+type pullContext struct {
+	context.Context
+
+	end time.Time
+}
+
+// Deadline is end, also when ctx ends earlier: ctx stops the pull.
+func (p pullContext) Deadline() (time.Time, bool) {
+	return p.end, true
 }
 
 // stream returns the handle of the stream name, from the server the first
