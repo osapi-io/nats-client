@@ -496,7 +496,8 @@ func (s *ObjectStorePublicTestSuite) TestObjectGet() {
 		{
 			name: "when the context ends during the read, the pull stops with its error",
 			validateFunc: func() {
-				s.storeObject(bytes.Repeat([]byte("osapi"), 4<<20/5), nil)
+				nc := s.storeObject(bytes.Repeat([]byte("osapi"), 4<<20/5), nil)
+				before := nc.NumSubscriptions()
 				ctx, cancel := context.WithCancel(s.ctx)
 
 				r, err := s.client.ObjectGet(ctx, "b", "o")
@@ -504,7 +505,11 @@ func (s *ObjectStorePublicTestSuite) TestObjectGet() {
 				defer func() { s.NoError(r.Close()) }()
 				_, err = io.ReadFull(r, make([]byte, 1))
 				s.Require().NoError(err)
+				s.Greater(nc.NumSubscriptions(), before)
 				cancel()
+				// The end of ctx, and not a read or the close, stops the pull.
+				s.Eventually(func() bool { return nc.NumSubscriptions() == before },
+					time.Second, time.Millisecond)
 				_, err = io.ReadAll(r)
 				s.ErrorIs(err, context.Canceled)
 				s.ErrorContains(err, "read the chunks of object o")
