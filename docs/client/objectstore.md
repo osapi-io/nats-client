@@ -49,14 +49,15 @@ err = c.ObjectDelete(ctx, "file-objects", "nginx.conf")
 - `ObjectGetBytes` and `ObjectGet` refuse an object that has fewer chunks than
   its information, with an error that wraps `io.ErrUnexpectedEOF`. They do this
   before the first chunk, and do not wait for `ctx`.
-- `ObjectGet` keeps only one chunk in memory. Its reader uses `ctx`, so keep
-  `ctx` until you close the reader. When `ctx` ends, the pull stops, and the
-  reader gives the error of `ctx` after the rest of its chunk. At the end of the
-  content, the reader gives an error in place of `io.EOF` when the content is
-  not correct. The error wraps `io.ErrUnexpectedEOF` when the content is shorter
-  than the size of the object. It is `jetstream.ErrDigestMismatch` when the
-  content does not have the digest of the object. Read to `io.EOF` before you
-  use the content. `ObjectGetBytes` returns the same errors.
+- `ObjectGet` keeps at most the chunks of one pull in memory, not the whole
+  object. Its reader uses `ctx`, so keep `ctx` until you close the reader. When
+  `ctx` ends, the pull stops, and the reader gives the error of `ctx` after the
+  rest of its chunk. At the end of the content, the reader gives an error in
+  place of `io.EOF` when the content is not correct. The error wraps
+  `io.ErrUnexpectedEOF` when the content is shorter than the size of the object.
+  It is `jetstream.ErrDigestMismatch` when the content does not have the digest
+  of the object. Read to `io.EOF` before you use the content. `ObjectGetBytes`
+  returns the same errors.
 - The span and the metric of `ObjectGet` end when you close the reader. They
   have the first error of a read.
 - A bucket with no objects makes `ObjectList` return an empty list, not an

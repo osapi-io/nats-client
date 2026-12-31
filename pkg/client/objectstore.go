@@ -215,16 +215,16 @@ func (c *Client) ObjectGetBytes(
 
 // ObjectGet streams the content of the object name in bucket. It pulls the
 // chunks of the object, objectChunks at a time, as ObjectGetBytes does, and
-// keeps one chunk in memory. In place of io.EOF, the reader gives an error
-// that wraps io.ErrUnexpectedEOF when the content is shorter than the size
-// of the object, and jetstream.ErrDigestMismatch when the content does not
-// have the digest of the object. An object that has fewer chunks than its
-// information returns io.ErrUnexpectedEOF at once, and an object that is
-// not there returns jetstream.ErrObjectNotFound. The reads use ctx: when ctx
-// ends, the pull stops, and the reader gives the error of ctx after the rest
-// of the chunk that it has. Thus ctx lasts until the caller closes the
-// reader. The span and the metric of the call end at the close, with the
-// error of the read.
+// keeps at most the chunks of one pull in memory. In place of io.EOF, the
+// reader gives an error that wraps io.ErrUnexpectedEOF when the content is
+// shorter than the size of the object, and jetstream.ErrDigestMismatch when
+// the content does not have the digest of the object. An object that has
+// fewer chunks than its information returns io.ErrUnexpectedEOF at once, and
+// an object that is not there returns jetstream.ErrObjectNotFound. The reads
+// use ctx: when ctx ends, the pull stops, and the reader gives the error of
+// ctx after the rest of the chunk that it has. Thus ctx lasts until the
+// caller closes the reader. The span and the metric of the call end at the
+// close, with the error of the read.
 func (c *Client) ObjectGet(
 	ctx context.Context,
 	bucket string,
