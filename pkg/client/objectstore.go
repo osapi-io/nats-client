@@ -223,8 +223,8 @@ func (c *Client) ObjectGetBytes(
 // not there returns jetstream.ErrObjectNotFound. The reads use ctx: when ctx
 // ends, the pull stops, and the reader gives the error of ctx after the rest
 // of the chunk that it has. Thus ctx lasts until the caller closes the
-// reader. The span and the metric of the
-// call end at the close, with the error of the read.
+// reader. The span and the metric of the call end at the close, with the
+// error of the read.
 func (c *Client) ObjectGet(
 	ctx context.Context,
 	bucket string,
