@@ -140,28 +140,43 @@ func errorType(
 	return fmt.Sprintf("%T", err)
 }
 
-// start opens the span of o with kind, when ctx is inside a trace. A call
+// start opens the span of o with kind, when ctx is inside a trace, and
+// returns the end of the call. The end sets the status of the span from the
+// error of the call, ends the span, and records the duration of o. A call
 // outside a trace, such as a heartbeat or the setup of a stream at startup,
 // makes no span: a root span for each would hide the traces of the requests.
+// Its end records the metric all the same.
 func (t *telemetry) start(
 	ctx context.Context,
 	o op,
 	kind trace.SpanKind,
-) (context.Context, trace.Span) {
+) (context.Context, func(error)) {
+	began := time.Now()
 	if t == nil || !trace.SpanContextFromContext(ctx).IsValid() {
-		return ctx, nil
+		return ctx, func(err error) { t.record(ctx, o, began, err) }
 	}
 
-	//nolint:spancheck // start gives the span to its caller, and end ends it
-	return t.tracer.Start(ctx, o.name, trace.WithSpanKind(kind), trace.WithAttributes(o.attrs...))
+	ctx, span := t.tracer.Start(
+		ctx,
+		o.name,
+		trace.WithSpanKind(kind),
+		trace.WithAttributes(o.attrs...),
+	)
+
+	return ctx, func(err error) {
+		defer span.End()
+		if failed(err) {
+			span.SetStatus(codes.Error, err.Error())
+		}
+		t.record(ctx, o, began, err)
+	}
 }
 
-// end ends the span of o, and records the duration of o since began. The
-// metric is recorded outside a trace too.
-func (t *telemetry) end(
+// record records the duration of o since began, with the type of err when
+// the call failed.
+func (t *telemetry) record(
 	ctx context.Context,
 	o op,
-	span trace.Span,
 	began time.Time,
 	err error,
 ) {
@@ -173,12 +188,6 @@ func (t *telemetry) end(
 	if failed(err) {
 		attrs = append(append([]attribute.KeyValue{}, attrs...),
 			attribute.String("error.type", errorType(err)))
-		if span != nil {
-			span.SetStatus(codes.Error, err.Error())
-		}
-	}
-	if span != nil {
-		span.End()
 	}
 	t.duration.Record(ctx, time.Since(began).Seconds(), metric.WithAttributes(attrs...))
 }
@@ -190,10 +199,9 @@ func observe[T any](
 	o op,
 	fn func(context.Context) (T, error),
 ) (T, error) {
-	began := time.Now()
-	ctx, span := t.start(ctx, o, trace.SpanKindClient)
+	ctx, end := t.start(ctx, o, trace.SpanKindClient)
 	v, err := fn(ctx)
-	t.end(ctx, o, span, began, err)
+	end(err)
 
 	return v, err
 }

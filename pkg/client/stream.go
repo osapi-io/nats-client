@@ -325,8 +325,7 @@ func pull(
 	group string,
 ) ([]jetstream.Msg, error) {
 	opts := []jetstream.FetchOpt{
-		//nolint:contextcheck // pullContext is ctx with a deadline: it ends with ctx
-		jetstream.FetchContext(pullContext{Context: ctx, end: time.Now().Add(wait)}),
+		jetstream.FetchContext(withPullDeadline(ctx, time.Now().Add(wait))),
 	}
 	if group != "" {
 		opts = append(opts, jetstream.FetchPriorityGroup(group))
@@ -359,6 +358,14 @@ type pullContext struct {
 	context.Context
 
 	end time.Time
+}
+
+// withPullDeadline is ctx with the deadline end, as a pullContext.
+func withPullDeadline(
+	ctx context.Context,
+	end time.Time,
+) context.Context {
+	return pullContext{Context: ctx, end: end}
 }
 
 // Deadline is end, also when ctx ends earlier: ctx stops the pull.

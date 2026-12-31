@@ -195,7 +195,6 @@ func (c *Client) ObjectGetBytes(
 				if err != nil {
 					return nil, err
 				}
-				//nolint:errcheck // the close of a pull only stops it
 				defer func() { _ = r.Close() }()
 
 				content := make([]byte, 0, min(info.Size, objectPrealloc))
@@ -231,19 +230,15 @@ func (c *Client) ObjectGet(
 	name string,
 ) (jetstream.ObjectResult, error) {
 	o := newOp("objectstore.get", bucket, objectAttr(name))
-	began := time.Now()
-	ctx, span := c.tel.start(ctx, o, trace.SpanKindClient)
+	ctx, end := c.tel.start(ctx, o, trace.SpanKindClient)
 	r, err := c.openObject(ctx, bucket, name)
 	if err != nil {
-		c.tel.end(ctx, o, span, began, err)
+		end(err)
 
 		return nil, err
 	}
 
-	return &observedObject{
-		ObjectResult: r,
-		end:          func(err error) { c.tel.end(ctx, o, span, began, err) },
-	}, nil
+	return &observedObject{ObjectResult: r, end: end}, nil
 }
 
 // openObject is the stream of the object name in bucket.

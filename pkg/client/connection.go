@@ -142,7 +142,6 @@ func (c *Client) Connection() Connection {
 	if at := c.reconnectedAt.Load(); at != nil {
 		conn.ReconnectedAt = *at
 	}
-	//nolint:errcheck // its only error is no connection, which leaves the fields of the server empty
 	_ = c.withConn(func(nc NATSConnector) error {
 		conn.URL = withoutUser(nc.ConnectedURLRedacted())
 		conn.ServerName = nc.ConnectedServerName()

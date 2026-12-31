@@ -135,14 +135,13 @@ func (c *Client) publish(
 	send func(context.Context, *nats.Msg) error,
 ) error {
 	o := newOp(name, "", subjectAttr(subject))
-	began := time.Now()
-	ctx, span := c.tel.start(ctx, o, trace.SpanKindProducer)
+	ctx, end := c.tel.start(ctx, o, trace.SpanKindProducer)
 
 	msg := &nats.Msg{Subject: subject, Data: data, Header: nats.Header{}}
 	inject(ctx, msg.Header)
 	err := send(ctx, msg)
 
-	c.tel.end(ctx, o, span, began, err)
+	end(err)
 
 	return err
 }
@@ -302,10 +301,9 @@ func (c *Client) receive(
 	handle func(context.Context) error,
 ) error {
 	o := newOp(name, "", subjectAttr(subject))
-	began := time.Now()
-	ctx, span := c.tel.start(MessageContext(base, header), o, trace.SpanKindConsumer)
+	ctx, end := c.tel.start(MessageContext(base, header), o, trace.SpanKindConsumer)
 	err := handle(ctx)
-	c.tel.end(ctx, o, span, began, err)
+	end(err)
 
 	return err
 }
@@ -376,7 +374,6 @@ func (c *Client) subscribe(
 	// reference to it.
 	stop := context.AfterFunc(ctx, func() {
 		c.logger.Debug("unsubscribing at the end of ctx", slog.String("subject", subject))
-		//nolint:errcheck // it fails only when sub or its connection already closes
 		_ = sub.Unsubscribe()
 	})
 	sub.SetClosedHandler(func(string) {
@@ -435,7 +432,6 @@ func (c *Client) handlerOf(
 	handler MsgHandler,
 ) nats.MsgHandler {
 	return func(msg *nats.Msg) {
-		//nolint:errcheck // a core handler returns nothing; receive puts err on the span
 		_ = c.receive(
 			ctx,
 			"nats.receive",
