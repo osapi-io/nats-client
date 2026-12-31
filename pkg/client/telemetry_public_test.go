@@ -23,6 +23,7 @@ package client_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"testing"
 
@@ -213,6 +214,98 @@ func (s *TelemetryPublicTestSuite) TestCalls() {
 				s.Equal("objectstore.get", got["db.operation.name"])
 				s.Equal("files", got["db.namespace"])
 				s.Equal("a.conf", got["nats.object.name"])
+			},
+		},
+		{
+			name: "a stream of an object ends its span and its metric at the close",
+			validateFunc: func() {
+				store := mocks.NewMockObjectStore(s.ctrl)
+				s.js.EXPECT().ObjectStore(gomock.Any(), "files").Return(store, nil)
+				store.EXPECT().GetInfo(gomock.Any(), "a.conf").Return(&jetstream.ObjectInfo{}, nil)
+
+				ctx, req := s.request()
+				r, err := s.client.ObjectGet(ctx, "files", "a.conf")
+				s.Require().NoError(err)
+				_, err = io.ReadAll(r)
+				s.Require().NoError(err)
+				// The span lasts until the close.
+				s.Empty(s.spans.Ended())
+				s.Require().NoError(r.Close())
+				req.End()
+
+				ended := s.spans.Ended()
+				s.Require().Len(ended, 2)
+				s.Equal("objectstore.get", ended[0].Name())
+				s.Equal(req.SpanContext().SpanID(), ended[0].Parent().SpanID())
+				s.Equal(codes.Unset, ended[0].Status().Code)
+				s.Equal(map[string]string{
+					"db.system.name":    "nats",
+					"db.operation.name": "objectstore.get",
+					"db.namespace":      "files",
+					"nats.object.name":  "a.conf",
+				}, attrs(ended[0].Attributes()))
+				// The metric never has the object name.
+				s.Equal([]map[string]string{{
+					"db.system.name":    "nats",
+					"db.operation.name": "objectstore.get",
+					"db.namespace":      "files",
+				}}, s.points())
+			},
+		},
+		{
+			name: "a stream whose read fails ends its span with the error",
+			validateFunc: func() {
+				store := mocks.NewMockObjectStore(s.ctrl)
+				link := &jetstream.ObjectInfo{ObjectMeta: jetstream.ObjectMeta{
+					Opts: &jetstream.ObjectMetaOptions{
+						Link: &jetstream.ObjectLink{Bucket: "files", Name: "b.conf"},
+					},
+				}}
+				result := mocks.NewMockObjectResult(s.ctrl)
+				result.EXPECT().Read(gomock.Any()).Return(0, errBoom)
+				result.EXPECT().Close().Return(nil).Times(2)
+				s.js.EXPECT().ObjectStore(gomock.Any(), "files").Return(store, nil)
+				store.EXPECT().GetInfo(gomock.Any(), "a.conf").Return(link, nil)
+				store.EXPECT().Get(gomock.Any(), "a.conf").Return(result, nil)
+
+				ctx, req := s.request()
+				r, err := s.client.ObjectGet(ctx, "files", "a.conf")
+				s.Require().NoError(err)
+				_, err = io.ReadAll(r)
+				s.ErrorIs(err, errBoom)
+				s.Require().NoError(r.Close())
+				// A second close ends nothing.
+				s.Require().NoError(r.Close())
+				req.End()
+
+				ended := s.spans.Ended()
+				s.Require().Len(ended, 2)
+				s.Equal(codes.Error, ended[0].Status().Code)
+				s.Equal([]map[string]string{{
+					"db.system.name":    "nats",
+					"db.operation.name": "objectstore.get",
+					"db.namespace":      "files",
+					"error.type":        "*errors.errorString",
+				}}, s.points())
+			},
+		},
+		{
+			name: "a stream that does not open ends its span with the error",
+			validateFunc: func() {
+				store := mocks.NewMockObjectStore(s.ctrl)
+				s.js.EXPECT().ObjectStore(gomock.Any(), "files").Return(store, nil)
+				store.EXPECT().GetInfo(gomock.Any(), "a.conf").Return(nil, errBoom)
+
+				ctx, req := s.request()
+				_, err := s.client.ObjectGet(ctx, "files", "a.conf")
+				req.End()
+				s.ErrorIs(err, errBoom)
+
+				ended := s.spans.Ended()
+				s.Require().Len(ended, 2)
+				s.Equal("objectstore.get", ended[0].Name())
+				s.Equal(codes.Error, ended[0].Status().Code)
+				s.Len(s.points(), 1)
 			},
 		},
 		{

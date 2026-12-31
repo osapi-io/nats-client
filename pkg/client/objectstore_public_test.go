@@ -25,6 +25,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -297,16 +298,16 @@ func (s *ObjectStorePublicTestSuite) TestObjectGetBytes() {
 			},
 		},
 		{
-			name: "when the size of the object is not possible, its content is read",
+			name: "when the size of the object is not possible, it is refused as short",
 			validateFunc: func() {
 				s.storeObject(
 					[]byte("osapi"),
 					func(info *jetstream.ObjectInfo) { info.Size = 1 << 62 },
 				)
 
-				got, err := s.client.ObjectGetBytes(s.ctx, "b", "o")
-				s.Require().NoError(err)
-				s.Equal([]byte("osapi"), got)
+				_, err := s.client.ObjectGetBytes(s.ctx, "b", "o")
+				s.ErrorIs(err, io.ErrUnexpectedEOF)
+				s.ErrorContains(err, "object o has 5 of its 4611686018427387904 bytes")
 			},
 		},
 		{
@@ -322,50 +323,13 @@ func (s *ObjectStorePublicTestSuite) TestObjectGetBytes() {
 			},
 		},
 		{
-			name: "when a chunk does not come, the read ends with its context",
+			name: "when a chunk is not there, it is refused as short at once",
 			validateFunc: func() {
 				s.storeObject([]byte("osapi"), func(info *jetstream.ObjectInfo) { info.Chunks++ })
-				ctx, cancel := context.WithTimeout(s.ctx, time.Second)
-				defer cancel()
 
-				_, err := s.client.ObjectGetBytes(ctx, "b", "o")
-				s.ErrorIs(err, context.DeadlineExceeded)
-				s.ErrorContains(err, "read the chunks of object o")
-			},
-		},
-		{
-			name: "when the bucket is deleted during the read, the read ends with its context",
-			validateFunc: func() {
-				nc := s.storeObject(
-					[]byte("osapi"),
-					func(info *jetstream.ObjectInfo) { info.Chunks++ },
-				)
-				js, err := jetstream.New(nc)
-				s.Require().NoError(err)
-				deleted := make(chan error, 1)
-				pulls, err := nc.Subscribe("$JS.API.CONSUMER.MSG.NEXT.>", func(*nats.Msg) {
-					deleted <- js.DeleteObjectStore(s.ctx, "b")
-				})
-				s.Require().NoError(err)
-				s.Require().NoError(pulls.AutoUnsubscribe(1))
-				s.Require().NoError(nc.Flush())
-				ctx, cancel := context.WithTimeout(s.ctx, time.Second)
-				defer cancel()
-
-				ended := make(chan error, 1)
-				go func() {
-					_, err := s.client.ObjectGetBytes(ctx, "b", "o")
-					ended <- err
-				}()
-
-				s.Require().NoError(<-deleted)
-				select {
-				case err := <-ended:
-					s.ErrorIs(err, context.DeadlineExceeded)
-					s.ErrorContains(err, "read the chunks of object o")
-				case <-time.After(10 * time.Second):
-					s.Fail("the read did not end")
-				}
+				_, err := s.client.ObjectGetBytes(s.ctx, "b", "o")
+				s.ErrorIs(err, io.ErrUnexpectedEOF)
+				s.ErrorContains(err, "object o has 1 of its 2 chunks")
 			},
 		},
 		{
@@ -439,6 +403,221 @@ func (s *ObjectStorePublicTestSuite) TestObjectGetBytes() {
 				_, err := s.client.ObjectGetBytes(s.ctx, "b", "o")
 				s.ErrorIs(err, jetstream.ErrBucketNotFound)
 				s.ErrorContains(err, "failed to get Object Store bucket b")
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
+func (s *ObjectStorePublicTestSuite) TestObjectGet() {
+	// info makes the bucket return info once.
+	info := func(info *jetstream.ObjectInfo, err error) {
+		s.open()
+		s.store.EXPECT().GetInfo(gomock.Any(), "o").Return(info, err)
+	}
+	chunked := &jetstream.ObjectInfo{Bucket: "b", NUID: "n1", Size: 5, Chunks: 1}
+
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "when the object is larger than the window, it streams in parts",
+			validateFunc: func() {
+				content := bytes.Repeat([]byte("osapi 1.1.0\n"), 5<<20/12)
+				nc := s.storeObject(content, nil)
+				pulls, err := nc.SubscribeSync("$JS.API.CONSUMER.MSG.NEXT.>")
+				s.Require().NoError(err)
+				s.Require().NoError(nc.Flush())
+
+				r, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.Require().NoError(err)
+				got, err := io.ReadAll(r)
+				s.Require().NoError(err)
+				s.True(bytes.Equal(content, got))
+				s.NoError(r.Error())
+				info, err := r.Info()
+				s.Require().NoError(err)
+				s.Equal(uint64(len(content)), info.Size)
+				s.NoError(r.Close())
+				// A second close changes nothing.
+				s.NoError(r.Close())
+
+				s.Require().NoError(nc.Flush())
+				count, _, err := pulls.Pending()
+				s.Require().NoError(err)
+				s.GreaterOrEqual(count, 5)
+			},
+		},
+		{
+			name: "when the content does not have the digest, the end of the read is the mismatch",
+			validateFunc: func() {
+				s.storeObject(
+					[]byte("osapi"),
+					func(info *jetstream.ObjectInfo) { info.Digest = "SHA-256=x" },
+				)
+
+				r, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.Require().NoError(err)
+				defer func() { s.NoError(r.Close()) }()
+				_, err = io.ReadAll(r)
+				s.ErrorIs(err, jetstream.ErrDigestMismatch)
+				s.ErrorIs(r.Error(), jetstream.ErrDigestMismatch)
+			},
+		},
+		{
+			name: "when the content is shorter than the size, the end of the read refuses it",
+			validateFunc: func() {
+				s.storeObject([]byte("osapi"), func(info *jetstream.ObjectInfo) { info.Size++ })
+
+				r, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.Require().NoError(err)
+				defer func() { s.NoError(r.Close()) }()
+				got, err := io.ReadAll(r)
+				s.ErrorIs(err, io.ErrUnexpectedEOF)
+				s.ErrorContains(err, "object o has 5 of its 6 bytes")
+				s.Equal([]byte("osapi"), got)
+				s.ErrorIs(r.Error(), io.ErrUnexpectedEOF)
+			},
+		},
+		{
+			name: "when a chunk is not there, it is refused as short at once",
+			validateFunc: func() {
+				s.storeObject([]byte("osapi"), func(info *jetstream.ObjectInfo) { info.Chunks++ })
+
+				_, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.ErrorIs(err, io.ErrUnexpectedEOF)
+				s.ErrorContains(err, "object o has 1 of its 2 chunks")
+			},
+		},
+		{
+			name: "when the context ends during the read, the pull stops with its error",
+			validateFunc: func() {
+				s.storeObject(bytes.Repeat([]byte("osapi"), 4<<20/5), nil)
+				ctx, cancel := context.WithCancel(s.ctx)
+
+				r, err := s.client.ObjectGet(ctx, "b", "o")
+				s.Require().NoError(err)
+				defer func() { s.NoError(r.Close()) }()
+				_, err = io.ReadFull(r, make([]byte, 1))
+				s.Require().NoError(err)
+				cancel()
+				_, err = io.ReadAll(r)
+				s.ErrorIs(err, context.Canceled)
+				s.ErrorContains(err, "read the chunks of object o")
+				s.ErrorIs(r.Error(), context.Canceled)
+			},
+		},
+		{
+			name: "when the bucket is deleted during the read, the read ends with its context",
+			validateFunc: func() {
+				nc := s.storeObject(bytes.Repeat([]byte("osapi"), 4<<20/5), nil)
+				js, err := jetstream.New(nc)
+				s.Require().NoError(err)
+				ctx, cancel := context.WithTimeout(s.ctx, time.Second)
+				defer cancel()
+
+				r, err := s.client.ObjectGet(ctx, "b", "o")
+				s.Require().NoError(err)
+				defer func() { s.NoError(r.Close()) }()
+				// Before the first read, the reader asked for 8 of the 32 chunks.
+				s.Require().NoError(js.DeleteObjectStore(s.ctx, "b"))
+
+				ended := make(chan error, 1)
+				go func() {
+					_, err := io.ReadAll(r)
+					ended <- err
+				}()
+				select {
+				case err := <-ended:
+					s.ErrorIs(err, context.DeadlineExceeded)
+					s.ErrorContains(err, "read the chunks of object o")
+				case <-time.After(10 * time.Second):
+					s.Fail("the read did not end")
+				}
+			},
+		},
+		{
+			name: "when the object is a link, it streams the object of the link",
+			validateFunc: func() {
+				nc := s.storeObject([]byte("osapi"), nil)
+				js, err := jetstream.New(nc)
+				s.Require().NoError(err)
+				store, err := js.ObjectStore(s.ctx, "b")
+				s.Require().NoError(err)
+				target, err := store.GetInfo(s.ctx, "o")
+				s.Require().NoError(err)
+				_, err = store.AddLink(s.ctx, "l", target)
+				s.Require().NoError(err)
+
+				r, err := s.client.ObjectGet(s.ctx, "b", "l")
+				s.Require().NoError(err)
+				defer func() { s.NoError(r.Close()) }()
+				got, err := io.ReadAll(r)
+				s.Require().NoError(err)
+				s.Equal([]byte("osapi"), got)
+			},
+		},
+		{
+			// The mock refuses the consumer that a request needs.
+			name: "when the object is empty, it reads nothing and makes no consumer",
+			validateFunc: func() {
+				info(&jetstream.ObjectInfo{Bucket: "b", NUID: "n1"}, nil)
+
+				r, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.Require().NoError(err)
+				got, err := io.ReadAll(r)
+				s.NoError(err)
+				s.Empty(got)
+				s.NoError(r.Close())
+			},
+		},
+		{
+			name: "when the object is not there returns the error",
+			validateFunc: func() {
+				info(nil, jetstream.ErrObjectNotFound)
+
+				_, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.ErrorIs(err, jetstream.ErrObjectNotFound)
+			},
+		},
+		{
+			name: "when the server makes no consumer returns the error",
+			validateFunc: func() {
+				info(chunked, nil)
+				s.js.EXPECT().
+					OrderedConsumer(gomock.Any(), "OBJ_b", gomock.Any()).
+					Return(nil, errBoom)
+
+				_, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.ErrorIs(err, errBoom)
+				s.ErrorContains(err, "read the chunks of object o")
+			},
+		},
+		{
+			name: "when the connection closes before the first chunk returns the error",
+			validateFunc: func() {
+				info(chunked, nil)
+				consumer := mocks.NewMockConsumer(s.ctrl)
+				consumer.EXPECT().Messages(gomock.Any()).Return(nil, nats.ErrConnectionClosed)
+				s.js.EXPECT().
+					OrderedConsumer(gomock.Any(), "OBJ_b", gomock.Any()).
+					Return(consumer, nil)
+
+				_, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.ErrorIs(err, nats.ErrConnectionClosed)
+			},
+		},
+		{
+			name: "when the client is not connected returns the error",
+			validateFunc: func() {
+				client.SetJetStream(s.client, nil)
+
+				_, err := s.client.ObjectGet(s.ctx, "b", "o")
+				s.ErrorIs(err, client.ErrNotConnected)
 			},
 		},
 	}
