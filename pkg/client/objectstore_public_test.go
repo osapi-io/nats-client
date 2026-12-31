@@ -528,7 +528,7 @@ func (s *ObjectStorePublicTestSuite) TestObjectGet() {
 				r, err := s.client.ObjectGet(ctx, "b", "o")
 				s.Require().NoError(err)
 				defer func() { s.NoError(r.Close()) }()
-				// Before the first read, the reader asked for 8 of the 32 chunks.
+				// The open made the consumer. The first read sends the first pull.
 				s.Require().NoError(js.DeleteObjectStore(s.ctx, "b"))
 
 				ended := make(chan error, 1)
