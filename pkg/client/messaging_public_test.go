@@ -121,6 +121,70 @@ func (s *MessagingPublicTestSuite) TestPublish() {
 	}
 }
 
+func (s *MessagingPublicTestSuite) TestPublishMsg() {
+	tests := []struct {
+		name         string
+		validateFunc func()
+	}{
+		{
+			name: "publishes the message with its headers",
+			validateFunc: func() {
+				s.js.EXPECT().
+					PublishMsg(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, msg *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+						s.Equal("$KV.jobs.a", msg.Subject)
+						s.Equal([]byte("data"), msg.Data)
+						s.Equal("sub", msg.Header.Get("Nats-Rollup"))
+
+						return &jetstream.PubAck{}, nil
+					})
+
+				s.NoError(s.client.PublishMsg(s.ctx, &nats.Msg{
+					Subject: "$KV.jobs.a",
+					Header:  nats.Header{"Nats-Rollup": {"sub"}},
+					Data:    []byte("data"),
+				}))
+			},
+		},
+		{
+			name: "when the message has no headers publishes it",
+			validateFunc: func() {
+				s.js.EXPECT().
+					PublishMsg(gomock.Any(), gomock.Any()).
+					Return(&jetstream.PubAck{}, nil)
+
+				s.NoError(s.client.PublishMsg(s.ctx, &nats.Msg{Subject: "jobs.x"}))
+			},
+		},
+		{
+			name: "when JetStream refuses returns the error",
+			validateFunc: func() {
+				s.js.EXPECT().PublishMsg(gomock.Any(), gomock.Any()).Return(nil, errBoom)
+
+				s.EqualError(
+					s.client.PublishMsg(s.ctx, &nats.Msg{Subject: "jobs.x"}),
+					"failed to publish message to jobs.x: boom",
+				)
+			},
+		},
+		{
+			name: "before Connect returns an error",
+			validateFunc: func() {
+				client.SetJetStream(s.client, nil)
+
+				s.ErrorIs(
+					s.client.PublishMsg(s.ctx, &nats.Msg{Subject: "jobs.x"}),
+					client.ErrNotConnected,
+				)
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		s.Run(tc.name, tc.validateFunc)
+	}
+}
+
 func (s *MessagingPublicTestSuite) TestPublishCore() {
 	tests := []struct {
 		name         string

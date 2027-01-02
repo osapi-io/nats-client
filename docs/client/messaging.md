@@ -1,24 +1,26 @@
 # Messaging
 
 These methods publish messages, and give the messages of a subject or a consumer
-to a handler. `Publish` and `Consume` use JetStream. `PublishCore`, `Request`,
-`Respond`, `Subscribe` and `QueueSubscribe` use core NATS. Core NATS does not
-keep a message. A message goes only to the subscribers that listen at that time.
+to a handler. `Publish`, `PublishMsg` and `Consume` use JetStream.
+`PublishCore`, `Request`, `Respond`, `Subscribe` and `QueueSubscribe` use core
+NATS. Core NATS does not keep a message. A message goes only to the subscribers
+that listen at that time.
 
 ## Methods
 
-| Method                                          | Description                                                     |
-| ----------------------------------------------- | --------------------------------------------------------------- |
-| `Publish(ctx, subject, data)`                   | Publish a message to a JetStream subject                        |
-| `PublishCore(ctx, subject, data)`               | Publish a message with core NATS                                |
-| `Request(ctx, subject, data)`                   | Send a request with core NATS and return the reply              |
-| `Respond(ctx, msg, data)`                       | Send data as the reply to the request `msg`                     |
-| `Subscribe(ctx, subject, handler)`              | Give each core NATS message on a subject to the handler         |
-| `QueueSubscribe(ctx, subject, queue, handler)`  | Give each message on a subject to one member of a queue group   |
-| `Refusal(subject)`                              | Return why the server refused the last subscribe to a subject   |
-| `Consume(ctx, stream, consumer, handler, opts)` | Give each message of a durable consumer to the handler          |
-| `MessageContext(ctx, header)`                   | Return `ctx` with the trace context of the headers of a message |
-| `NewSlots(n)`                                   | Return `n` places for messages that more `Consume` calls share  |
+| Method                                          | Description                                                             |
+| ----------------------------------------------- | ----------------------------------------------------------------------- |
+| `Publish(ctx, subject, data)`                   | Publish a message to a JetStream subject                                |
+| `PublishMsg(ctx, msg)`                          | Publish a message with its headers, such as `Nats-Msg-Id`, to JetStream |
+| `PublishCore(ctx, subject, data)`               | Publish a message with core NATS                                        |
+| `Request(ctx, subject, data)`                   | Send a request with core NATS and return the reply                      |
+| `Respond(ctx, msg, data)`                       | Send data as the reply to the request `msg`                             |
+| `Subscribe(ctx, subject, handler)`              | Give each core NATS message on a subject to the handler                 |
+| `QueueSubscribe(ctx, subject, queue, handler)`  | Give each message on a subject to one member of a queue group           |
+| `Refusal(subject)`                              | Return why the server refused the last subscribe to a subject           |
+| `Consume(ctx, stream, consumer, handler, opts)` | Give each message of a durable consumer to the handler                  |
+| `MessageContext(ctx, header)`                   | Return `ctx` with the trace context of the headers of a message         |
+| `NewSlots(n)`                                   | Return `n` places for messages that more `Consume` calls share          |
 
 ## Types
 
