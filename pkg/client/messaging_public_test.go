@@ -858,8 +858,9 @@ func (s *MessagingPublicTestSuite) realClient(
 	return c
 }
 
-// msg returns a message on subject that expects one reply: an Ack, a Nak or
-// a Term, as reply names, which returns replyErr.
+// msg returns a message on subject that expects one reply: an Ack, a Nak, a
+// Term or an InProgress, as reply names, which returns replyErr. The mock fails
+// the test on each other reply.
 func (s *MessagingPublicTestSuite) msg(
 	subject string,
 	reply string,
@@ -875,6 +876,8 @@ func (s *MessagingPublicTestSuite) msg(
 		m.EXPECT().Nak().Return(replyErr)
 	case "term":
 		m.EXPECT().Term().Return(replyErr)
+	case "in-progress":
+		m.EXPECT().InProgress().Return(replyErr)
 	}
 
 	return m
@@ -922,7 +925,7 @@ func (s *MessagingPublicTestSuite) TestConsume() {
 		validateFunc func()
 	}{
 		{
-			name: "acknowledges, negatively acknowledges or ends each message by the handler",
+			name: "acknowledges, negatively acknowledges, ends or keeps pending each message by the handler",
 			validateFunc: func() {
 				ctx, cancel := context.WithCancel(s.ctx)
 				defer cancel()
@@ -934,13 +937,15 @@ func (s *MessagingPublicTestSuite) TestConsume() {
 					s.msg("nak-fails", "nak", errBoom),
 					s.msg("terminate", "term", nil),
 					s.msg("panics", "nak", nil),
+					s.msg("running", "in-progress", nil),
+					s.msg("in-progress-fails", "in-progress", errBoom),
 				)
 				consumer := mocks.NewMockConsumer(s.ctrl)
 				gomock.InOrder(
-					consumer.EXPECT().Fetch(6, gomock.Any()).Return(nil, nats.ErrTimeout),
-					consumer.EXPECT().Fetch(6, gomock.Any()).Return(nil, errBoom),
+					consumer.EXPECT().Fetch(8, gomock.Any()).Return(nil, nats.ErrTimeout),
+					consumer.EXPECT().Fetch(8, gomock.Any()).Return(nil, errBoom),
 					consumer.EXPECT().
-						Fetch(6, gomock.Any()).
+						Fetch(8, gomock.Any()).
 						DoAndReturn(func(int, ...jetstream.FetchOpt) (jetstream.MessageBatch, error) {
 							// The loop stops after this batch.
 							cancel()
@@ -948,10 +953,13 @@ func (s *MessagingPublicTestSuite) TestConsume() {
 						}),
 				)
 				s.js.EXPECT().Consumer(gomock.Any(), "S", "c").Return(consumer, nil)
+				logs := &syncBuffer{}
+				c := client.New(slog.New(slog.NewTextHandler(logs, nil)), &client.Options{})
+				client.SetJetStream(c, s.js)
 
 				var mu sync.Mutex
 				var handled []string
-				err := s.client.Consume(
+				err := c.Consume(
 					ctx,
 					"S",
 					"c",
@@ -964,21 +972,31 @@ func (s *MessagingPublicTestSuite) TestConsume() {
 							return errBoom
 						case "terminate":
 							return fmt.Errorf("bad job: %w", client.ErrTerminate)
+						case "running", "in-progress-fails":
+							return fmt.Errorf("job runs: %w", client.ErrInProgress)
 						case "panics":
 							panic("handler bug")
 						}
 
 						return nil
 					},
-					&client.ConsumeOptions{MaxInFlight: 6},
+					&client.ConsumeOptions{MaxInFlight: 8},
 				)
 
 				s.ErrorIs(err, context.Canceled)
 				// Consume returns only after each handler returned.
 				s.ElementsMatch(
-					[]string{"ok", "ack-fails", "fails", "nak-fails", "terminate", "panics"},
+					[]string{
+						"ok", "ack-fails", "fails", "nak-fails", "terminate", "panics",
+						"running", "in-progress-fails",
+					},
 					handled,
 				)
+				// A keep-alive is not an error of the handler.
+				s.Contains(logs.String(), "error processing message")
+				s.NotContains(logs.String(), "subject=running")
+				s.NotContains(logs.String(), "subject=in-progress-fails")
+				s.Contains(logs.String(), "error marking in progress message")
 			},
 		},
 		{
