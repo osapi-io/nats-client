@@ -187,6 +187,33 @@ func (s *TelemetryPublicTestSuite) TestCalls() {
 			},
 		},
 		{
+			name: "a PublishMsg has its span and its metric, and the trace context in its headers",
+			validateFunc: func() {
+				s.js.EXPECT().
+					PublishMsg(gomock.Any(), gomock.Any()).
+					DoAndReturn(func(_ context.Context, msg *nats.Msg, _ ...jetstream.PublishOpt) (*jetstream.PubAck, error) {
+						s.Equal("a", msg.Header.Get("Nats-Msg-Id"))
+						s.NotEmpty(msg.Header.Get("traceparent"))
+
+						return &jetstream.PubAck{}, nil
+					})
+
+				ctx, req := s.request()
+				err := s.client.PublishMsg(ctx, &nats.Msg{
+					Subject: "jobs.1",
+					Header:  nats.Header{"Nats-Msg-Id": {"a"}},
+				})
+				req.End()
+				s.Require().NoError(err)
+
+				ended := s.spans.Ended()
+				s.Require().Len(ended, 2)
+				s.Equal("nats.publish_msg", ended[0].Name())
+				s.Equal(trace.SpanKindProducer, ended[0].SpanKind())
+				s.Require().Len(s.points(), 1)
+			},
+		},
+		{
 			name: "a call outside a trace makes no span and still records the metric",
 			validateFunc: func() {
 				s.js.EXPECT().KeyValue(gomock.Any(), "jobs").Return(s.kv, nil)
