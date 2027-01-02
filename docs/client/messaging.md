@@ -79,7 +79,12 @@ _, err = c.QueueSubscribe(ctx, "enroll.request", "controllers",
   handler returns an error or panics, `Consume` sends a negative
   acknowledgement. Then JetStream sends the message again, after the `BackOff`
   of the consumer if it has one. When the error wraps `ErrTerminate`, `Consume`
-  ends the message, and JetStream does not send it again.
+  ends the message, and JetStream does not send it again. When the error wraps
+  `ErrInProgress`, `Consume` sends only `InProgress`, and no acknowledgement.
+  The message stays pending, and its `AckWait` starts again. Use it for a
+  message that is still in work, such as a job that runs when JetStream sends it
+  again. `Consume` does not log this error, and the span and the metric do not
+  show it as a failure.
 - When a fetch fails, `Consume` tries again after 100 ms. The wait doubles after
   each failure, up to 5 s. When the connection is closed, or the consumer or its
   stream is gone, `Consume` returns the error, so the caller can make the

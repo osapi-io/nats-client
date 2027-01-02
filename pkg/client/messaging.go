@@ -45,13 +45,20 @@ type MsgHandler func(ctx context.Context, msg *nats.Msg)
 // MsgHandler. An error makes Consume negatively acknowledge the message, so
 // that JetStream delivers it again, after the BackOff of the consumer when it
 // has one. An error that wraps ErrTerminate ends the message instead: JetStream
-// does not deliver it again.
+// does not deliver it again. An error that wraps ErrInProgress leaves the
+// message pending.
 type JetStreamMessageHandler func(ctx context.Context, msg jetstream.Msg) error
 
 // ErrTerminate is the error that a JetStreamMessageHandler wraps for a
 // message that must not be delivered again, such as one that it cannot
 // parse.
 var ErrTerminate = errors.New("terminate the message")
+
+// ErrInProgress is the error that a JetStreamMessageHandler wraps for a
+// message that is still in work, such as a delivery again of a job that
+// runs. Consume then sends only InProgress, which starts the AckWait of the
+// message again, and no Ack, Nak or Term. It is not a failure.
+var ErrInProgress = errors.New("message in progress")
 
 // ConsumeOptions configures message consumption behavior.
 type ConsumeOptions struct {
@@ -465,7 +472,8 @@ func (c *Client) handlerOf(
 //
 // A message is acknowledged when handler returns nil. A handler that returns
 // an error or panics makes it negatively acknowledged, so that JetStream
-// delivers it again. An error that wraps ErrTerminate ends it.
+// delivers it again. An error that wraps ErrTerminate ends it. An error that
+// wraps ErrInProgress sends only InProgress: the message stays pending.
 //
 // A fetch that fails is tried again after a wait that doubles, up to
 // fetchRetryLongest. A failure that a retry cannot fix, such as a closed
@@ -615,7 +623,7 @@ func (c *Client) fetch(
 }
 
 // handle runs handler for msg in its span, and acknowledges, negatively
-// acknowledges or ends msg by the result.
+// acknowledges, ends or keeps msg pending by the result.
 func (c *Client) handle(
 	ctx context.Context,
 	msg jetstream.Msg,
@@ -626,6 +634,9 @@ func (c *Client) handle(
 
 	reply, verb := msg.Ack, "acknowledging"
 	switch {
+	case errors.Is(err, ErrInProgress):
+		// A keep-alive is not an error of the handler, so it is not logged.
+		reply, verb, err = msg.InProgress, "marking in progress", nil
 	case errors.Is(err, ErrTerminate):
 		reply, verb = msg.Term, "terminating"
 	case err != nil:

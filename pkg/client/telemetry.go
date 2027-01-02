@@ -115,11 +115,12 @@ func newOp(
 // KVUpdate or KVDeleteRevision: the compare that the caller asked for. A
 // replicated bucket answers a revision that is not the last one with the error
 // code 10164, which matches jetstream.ErrKeyRevisionMismatch and not
-// ErrKeyExists.
+// ErrKeyExists. A handler that returns ErrInProgress keeps its message pending.
 func failed(
 	err error,
 ) bool {
-	return err != nil && !errors.Is(err, jetstream.ErrKeyNotFound) &&
+	return err != nil && !errors.Is(err, ErrInProgress) &&
+		!errors.Is(err, jetstream.ErrKeyNotFound) &&
 		!errors.Is(err, jetstream.ErrObjectNotFound) &&
 		!errors.Is(err, jetstream.ErrMsgNotFound) &&
 		!errors.Is(err, jetstream.ErrConsumerNotFound) &&

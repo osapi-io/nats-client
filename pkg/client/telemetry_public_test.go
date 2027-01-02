@@ -412,6 +412,10 @@ func (s *TelemetryPublicTestSuite) TestErrors() {
 			err:  jetstream.ErrKeyExists,
 		},
 		{
+			name: "a message that a handler keeps pending is not a failure",
+			err:  fmt.Errorf("job runs: %w", client.ErrInProgress),
+		},
+		{
 			name: "a revision that is not the last is the answer of an update",
 			err: &jetstream.APIError{
 				Code:        400,
