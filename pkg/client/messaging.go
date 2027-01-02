@@ -131,20 +131,21 @@ func inject(
 	otel.GetTextMapPropagator().Inject(ctx, headerCarrier(header))
 }
 
-// publish runs send as the publish of a message to subject, with a producer
-// span, and with the trace context of that span in the headers of the
-// message. A receiver's span is then a child of the publish.
+// publish runs send as the publish of msg, with a producer span, and with
+// the trace context of that span in the headers of msg. A receiver's span is
+// then a child of the publish.
 func (c *Client) publish(
 	ctx context.Context,
 	name string,
-	subject string,
-	data []byte,
+	msg *nats.Msg,
 	send func(context.Context, *nats.Msg) error,
 ) error {
-	o := newOp(name, "", subjectAttr(subject))
+	o := newOp(name, "", subjectAttr(msg.Subject))
 	ctx, end := c.tel.start(ctx, o, trace.SpanKindProducer)
 
-	msg := &nats.Msg{Subject: subject, Data: data, Header: nats.Header{}}
+	if msg.Header == nil {
+		msg.Header = nats.Header{}
+	}
 	inject(ctx, msg.Header)
 	err := send(ctx, msg)
 
@@ -166,20 +167,42 @@ func (c *Client) Publish(
 		slog.Int("data_size", len(data)),
 	)
 
-	return c.publish(ctx, "nats.publish", subject, data,
-		func(ctx context.Context, msg *nats.Msg) error {
-			// Inside send, so that a publish on a client that is not
-			// connected has its span and its metric, as the other calls do.
-			js, err := c.JetStream()
-			if err != nil {
-				return err
-			}
-			if _, err := js.PublishMsg(ctx, msg); err != nil {
-				return fmt.Errorf("failed to publish message to %s: %w", subject, err)
-			}
+	return c.publish(ctx, "nats.publish", &nats.Msg{Subject: subject, Data: data}, c.sendJS)
+}
 
-			return nil
-		})
+// PublishMsg publishes msg, with its headers, to its subject in JetStream:
+// for a message whose headers the stream reads, such as Nats-Msg-Id or
+// Nats-Rollup. When ctx is inside a trace, the headers of msg also carry its
+// trace context.
+func (c *Client) PublishMsg(
+	ctx context.Context,
+	msg *nats.Msg,
+) error {
+	c.logger.Debug(
+		"publishing message",
+		slog.String("subject", msg.Subject),
+		slog.Int("data_size", len(msg.Data)),
+	)
+
+	return c.publish(ctx, "nats.publish_msg", msg, c.sendJS)
+}
+
+// sendJS is the send of Publish and PublishMsg. The JetStream is read
+// inside send, so that a publish on a client that is not connected has its
+// span and its metric, as the other calls do.
+func (c *Client) sendJS(
+	ctx context.Context,
+	msg *nats.Msg,
+) error {
+	js, err := c.JetStream()
+	if err != nil {
+		return err
+	}
+	if _, err := js.PublishMsg(ctx, msg); err != nil {
+		return fmt.Errorf("failed to publish message to %s: %w", msg.Subject, err)
+	}
+
+	return nil
 }
 
 // PublishCore publishes data to subject with core NATS, not JetStream: for a
@@ -230,7 +253,7 @@ func (c *Client) publishCore(
 		slog.Int("data_size", len(data)),
 	)
 
-	return c.publish(ctx, name, subject, data,
+	return c.publish(ctx, name, &nats.Msg{Subject: subject, Data: data},
 		func(_ context.Context, msg *nats.Msg) error {
 			if err := c.withConn(func(nc NATSConnector) error {
 				return nc.PublishMsg(msg)
@@ -281,7 +304,7 @@ func (c *Client) Request(
 	)
 
 	var reply *nats.Msg
-	err := c.publish(ctx, "nats.request", subject, data,
+	err := c.publish(ctx, "nats.request", &nats.Msg{Subject: subject, Data: data},
 		func(ctx context.Context, msg *nats.Msg) error {
 			r, err := nc.RequestMsgWithContext(ctx, msg)
 			if err != nil {
