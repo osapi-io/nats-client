@@ -953,10 +953,13 @@ func (s *MessagingPublicTestSuite) TestConsume() {
 						}),
 				)
 				s.js.EXPECT().Consumer(gomock.Any(), "S", "c").Return(consumer, nil)
+				logs := &syncBuffer{}
+				c := client.New(slog.New(slog.NewTextHandler(logs, nil)), &client.Options{})
+				client.SetJetStream(c, s.js)
 
 				var mu sync.Mutex
 				var handled []string
-				err := s.client.Consume(
+				err := c.Consume(
 					ctx,
 					"S",
 					"c",
@@ -989,6 +992,11 @@ func (s *MessagingPublicTestSuite) TestConsume() {
 					},
 					handled,
 				)
+				// A keep-alive is not an error of the handler.
+				s.Contains(logs.String(), "error processing message")
+				s.NotContains(logs.String(), "subject=running")
+				s.NotContains(logs.String(), "subject=in-progress-fails")
+				s.Contains(logs.String(), "error marking in progress message")
 			},
 		},
 		{

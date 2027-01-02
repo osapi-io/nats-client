@@ -74,6 +74,10 @@ add `error.type`. A replicated bucket answers a revision that is not the last
 one with the error code 10164, which matches only
 `jetstream.ErrKeyRevisionMismatch`. The caller gets the error.
 
+An error of a `Consume` handler that wraps `ErrInProgress` keeps the message
+pending, and it is not a failure. Thus it does not mark the `nats.process` span
+as an error, and does not add `error.type`.
+
 ## When the meter provider fails
 
 When the meter provider cannot make the histogram, `New` logs a warning and
